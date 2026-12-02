@@ -1,6 +1,6 @@
 // My Event by BELANIM.FR — application web (version 0.1)
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY, APP_URL } from './config.js';
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { SECTIONS, SECTION_BY_ID, STATUS, isFilled, sectionProgress } from './fields.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
@@ -24,7 +24,9 @@ function daysLeft(d) {
   return Math.round((new Date(d + 'T00:00:00') - t) / 86400000);
 }
 const jLabel = (n) => n > 0 ? `J-${n}` : n === 0 ? 'Jour J' : `J+${-n}`;
-const guestUrl = (ev) => `${APP_URL}/i/${ev.guest_code}`;
+// Adresse réelle du site (netlify.app aujourd'hui, myevent.belanim.fr une fois le domaine branché)
+const SITE = location.origin;
+const guestUrl = (ev) => `${SITE}/i/${ev.guest_code}`;
 
 const ICONS = {
   home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>',
@@ -515,7 +517,7 @@ async function viewDJEvent(id) {
   const ev = await getEvent(id);
   const secs = await loadSections(ev.id);
   const { data: mats } = await sb.from('material_requests').select('*').eq('event_id', ev.id).order('created_at', { ascending: false });
-  const invite = `Bonjour,\n\nVotre espace My Event by BELANIM.FR est prêt pour préparer votre ${ev.event_type.toLowerCase()} du ${fmtShort(ev.event_date)}.\n\n1. Rendez-vous sur ${APP_URL}\n2. Connectez-vous avec votre e-mail${ev.client_email ? ' (' + ev.client_email + ')' : ''}\n3. Saisissez votre code d’accès : ${ev.access_code}\n\nÀ très vite !\nBELANIM.FR`;
+  const invite = `Bonjour,\n\nVotre espace My Event by BELANIM.FR est prêt pour préparer votre ${ev.event_type.toLowerCase()} du ${fmtShort(ev.event_date)}.\n\n1. Rendez-vous sur ${SITE}\n2. Connectez-vous avec votre e-mail${ev.client_email ? ' (' + ev.client_email + ')' : ''}\n3. Saisissez votre code d’accès : ${ev.access_code}\n\nÀ très vite !\nBELANIM.FR`;
   const local = (d) => d ? new Date(new Date(d).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
   render(`${top(esc(ev.title), '/dj')}<main class="main">
     <section class="card hero"><div style="font-size: 13px">${esc(ev.event_type)} · ${fmtDate(ev.event_date)}</div><div class="row" style="align-items: baseline"><span class="big">${jLabel(daysLeft(ev.event_date))}</span></div>${ev.venue ? `<div style="font-size: 13px">${esc(ev.venue)}</div>` : ''}</section>
