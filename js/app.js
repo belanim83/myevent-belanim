@@ -534,7 +534,7 @@ async function viewDJEvent(id) {
       <select class="fld" data-mat="${m.id}" aria-label="Statut de la demande">${[['en_attente', 'En attente'], ['devis_envoye', 'Devis modifié envoyé'], ['acceptee', 'Acceptée'], ['refusee', 'Refusée']].map(([v, l]) => `<option value="${v}"${m.status === v ? ' selected' : ''}>${l}</option>`).join('')}</select></li>`).join('')}</ul>` : ''}
     <h2 class="t">Demandes des invités</h2>
     <form id="gw" class="card" style="display: flex; flex-direction: column; gap: 12px">
-      <div class="grid2"><div><label class="lbl" for="gf">Ouverture</label><input id="gf" class="fld" type="datetime-local" value="${local(ev.guests_open_from)}"></div><div><label class="lbl" for="gt">Fermeture</label><input id="gt" class="fld" type="datetime-local" value="${local(ev.guests_open_to)}"></div></div>
+      <div style="display: flex; flex-direction: column; gap: 12px"><div><label class="lbl" for="gf">Ouverture</label><input id="gf" class="fld" type="datetime-local" value="${local(ev.guests_open_from)}"></div><div><label class="lbl" for="gt">Fermeture</label><input id="gt" class="fld" type="datetime-local" value="${local(ev.guests_open_to)}"></div></div>
       <div><label class="lbl" for="gp">Règle</label><select id="gp" class="fld">${[['refus', 'Refus'], ['accord', 'Accord'], ['conditions', 'Accord sous conditions']].map(([v, l]) => `<option value="${v}"${ev.request_policy === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
       <div><label class="lbl" for="gc">Conditions</label><input id="gc" class="fld" value="${esc(ev.request_conditions)}"></div>
       <button class="btn ghost">Enregistrer</button>
