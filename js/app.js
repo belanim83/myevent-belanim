@@ -66,7 +66,8 @@ async function loadSession() {
   S.user = session?.user || null;
   S.profile = null; S.event = null;
   if (!S.user) return;
-  const { data: prof } = await sb.from('profiles').select('*').eq('id', S.user.id).maybeSingle();
+  const { data: prof, error } = await sb.from('profiles').select('*').eq('id', S.user.id).maybeSingle();
+  if (error) throw new Error('Profil illisible : ' + error.message);
   S.profile = prof;
   if (prof?.role !== 'dj') {
     const { data: evs } = await sb.from('events').select('*').order('event_date', { ascending: true }).limit(1);
