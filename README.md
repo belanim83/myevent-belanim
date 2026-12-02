@@ -10,6 +10,25 @@ Application web (installable sur iPhone) pour que les clients de BELANIM.FR pré
 - Base de données, comptes et temps réel : Supabase (`supabase/01_schema.sql`).
 - `js/config.js` ne contient que des clés publiques. Ne jamais y mettre la clé `service_role`.
 
-## Version
-- 0.1 : connexion, fiche client complète, échanges, espace DJ, demandes des invités.
-- À venir : dépôt et signature des documents, recherche Spotify et playlists, chevalets QR imprimables, version App Store.
+## Feuille de route
+
+### Fait
+- **0.1** : connexion par e-mail + code, fiche client en 5 rubriques, verrouillage des champs, devis signé = matériel verrouillé, demandes de modification, échanges en direct, espace DJ, QR code invités unique par soirée, demandes des invités en direct, bouton « Ouvrir dans Spotify », modification des infos de l'événement et détachement d'un client.
+
+### À faire (dans l'ordre)
+1. **Fin du test client** : déroulé, validation, devis signé, puis bilan.
+2. **Spotify**
+   - L'invité trouve son titre directement dans l'appli : recherche Spotify pendant la saisie (pochette, titre, artiste) **ou** collage d'un lien Spotify.
+   - Le titre choisi arrive dans l'espace DJ (Demandes reçues) avec son lien Spotify.
+   - À l'acceptation, ajout automatique à la playlist Spotify de la soirée, sur le compte BELANIM.FR.
+   - Même recherche pour les rubriques Musique du client (3 titres, incontournables, blacklist).
+3. **Demandes payantes (Stripe)**
+   - **Paiements activés par défaut** sur chaque nouvelle soirée, désactivables en un clic (ex. mariage).
+   - Prix réglables par soirée (demande simple / demande prioritaire).
+   - Carte bloquée à la demande, débitée seulement si le DJ accepte le titre.
+   - Carte bancaire, Apple Pay, Google Pay ; demandes payées en tête de liste avec le montant.
+   - Conditions de vente sur la page invités.
+4. **Documents** : dépôt des PDF par le DJ, signature du contrat par le client.
+5. **Adresse myevent.belanim.fr**, logo BELANIM.FR dans l'appli, chevalets QR imprimables.
+6. **Réveil automatique** hebdomadaire de la base Supabase (offre gratuite).
+7. **Version App Store** (compte Apple Developer).
