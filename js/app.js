@@ -150,7 +150,7 @@ function viewLogin() {
     e.preventDefault();
     email = document.getElementById('email').value.trim().toLowerCase();
     const b = f1.querySelector('button'); b.disabled = true;
-    const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+    const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: location.origin + '/' } });
     b.disabled = false;
     if (error) return fail(error);
     f1.style.display = 'none'; f2.style.display = 'flex'; document.getElementById('otp').focus();
