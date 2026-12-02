@@ -526,6 +526,17 @@ async function viewDJEvent(id) {
       <span class="small">${ev.client_user_id ? '✓ Le client est connecté à son espace.' : 'Le client ne s’est pas encore connecté.'}</span>
       <button class="btn ghost sm" id="cpinv" style="width: 100%">Copier le message d’invitation</button>
     </section>
+    <details class="card"><summary style="cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center">Modifier les infos de l’événement</summary>
+      <form id="info" style="display: flex; flex-direction: column; gap: 12px; margin-top: 12px">
+        <div><label class="lbl" for="ei_ti">Nom de l’événement</label><input id="ei_ti" class="fld" required value="${esc(ev.title)}"></div>
+        <div><label class="lbl" for="ei_ty">Type</label><select id="ei_ty" class="fld">${['Mariage', 'Anniversaire', 'Soirée d’entreprise', 'Soirée privée', 'Autre'].map(t => `<option${t === ev.event_type ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div><label class="lbl" for="ei_da">Date</label><input id="ei_da" class="fld" type="date" required value="${esc(ev.event_date)}"></div>
+        <div><label class="lbl" for="ei_ve">Lieu</label><input id="ei_ve" class="fld" value="${esc(ev.venue)}"></div>
+        <div><label class="lbl" for="ei_em">E-mail du client</label><input id="ei_em" class="fld" type="email" value="${esc(ev.client_email)}"></div>
+        <button class="btn ghost">Enregistrer les infos</button>
+      </form>
+      ${ev.client_user_id ? `<div style="border-top: 1px solid var(--bord); margin-top: 14px; padding-top: 14px; display: flex; flex-direction: column; gap: 8px"><span class="small">Le mauvais compte s’est connecté, ou le client change d’adresse e-mail ? Détachez-le : un nouveau code d’accès est créé, à envoyer au client.</span><button type="button" class="btn ghost sm" id="detach" style="width: 100%">Détacher le client et créer un nouveau code</button></div>` : ''}
+    </details>
     <h2 class="t">Fiche du client</h2>
     <ul class="list">${SECTIONS.map(s => { const p = sectionProgress(s.id, secs[s.id]?.data); return `<li><a class="card row" href="#/dj/e/${ev.id}/s/${s.id}" style="text-decoration: none; gap: 12px">${ic(s.icon, 22, 'var(--rouge)')}<span style="flex: 1"><b>${s.title}</b><br><span class="small">${p.filled}/${p.n} renseigné${p.filled > 1 ? 's' : ''}</span></span>${badge(secs[s.id]?.status || 'a_remplir')}</a></li>`; }).join('')}</ul>
     <div class="grid2"><a class="btn ghost" href="#/dj/e/${ev.id}/echanges">${ic('chat', 18)} Échanges</a><a class="btn ghost" href="#/dj/e/${ev.id}/invites">${ic('qr', 18)} Invités</a></div>
@@ -544,6 +555,16 @@ async function viewDJEvent(id) {
   </main>`);
   document.getElementById('cpinv').onclick = () => navigator.clipboard.writeText(invite).then(() => toast('Message copié : collez-le dans un e-mail ou un SMS'));
   const upd = async (patch, msg) => { const { error } = await sb.from('events').update(patch).eq('id', ev.id); if (error) return fail(error); toast(msg); viewDJEvent(id); };
+  document.getElementById('info').onsubmit = (e) => {
+    e.preventDefault();
+    upd({ title: document.getElementById('ei_ti').value.trim(), event_type: document.getElementById('ei_ty').value, event_date: document.getElementById('ei_da').value, venue: document.getElementById('ei_ve').value.trim() || null, client_email: document.getElementById('ei_em').value.trim() || null }, 'Infos enregistrées');
+  };
+  const det = document.getElementById('detach');
+  if (det) det.onclick = () => {
+    if (!confirm('Détacher le client actuel ? Il n’aura plus accès à cet événement. Un nouveau code sera créé.')) return;
+    const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', r = (n) => Array.from(crypto.getRandomValues(new Uint32Array(n)), x => A[x % A.length]).join('');
+    upd({ client_user_id: null, access_code: `${r(4)}-${r(4)}` }, 'Client détaché : nouveau code créé');
+  };
   document.getElementById('signed').onchange = (e) => upd({ quote_signed_at: e.target.checked ? new Date().toISOString() : null }, e.target.checked ? 'Devis signé : matériel verrouillé' : 'Signature retirée');
   document.getElementById('mlock').onchange = (e) => upd({ material_locked: e.target.checked }, e.target.checked ? 'Matériel verrouillé' : 'Matériel déverrouillé');
   document.querySelectorAll('[data-mat]').forEach(s => s.onchange = async () => { await sb.from('material_requests').update({ status: s.value }).eq('id', s.dataset.mat); toast('Statut mis à jour'); });
