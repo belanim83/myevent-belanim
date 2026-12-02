@@ -1,0 +1,560 @@
+// My Event by BELANIM.FR — application web (version 0.1)
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { SUPABASE_URL, SUPABASE_KEY, APP_URL } from './config.js';
+import { SECTIONS, SECTION_BY_ID, STATUS, isFilled, sectionProgress } from './fields.js';
+
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+const $app = document.getElementById('app');
+const S = { user: null, profile: null, event: null, channel: null };
+
+// ---------------------------------------------------------------- outils
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const go = (path) => { location.hash = path; };
+function toast(msg, err = false) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.className = 'toast show' + (err ? ' err' : '');
+  clearTimeout(toast._t); toast._t = setTimeout(() => { t.className = 'toast'; }, 3200);
+}
+function fail(e) { console.error(e); toast(e?.message || 'Une erreur est survenue', true); }
+const fmtDate = (d) => d ? new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) : '';
+const fmtShort = (d) => d ? new Date(d + 'T12:00:00').toLocaleDateString('fr-FR') : '';
+const fmtDT = (d) => new Date(d).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+function daysLeft(d) {
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  return Math.round((new Date(d + 'T00:00:00') - t) / 86400000);
+}
+const jLabel = (n) => n > 0 ? `J-${n}` : n === 0 ? 'Jour J' : `J+${-n}`;
+const guestUrl = (ev) => `${APP_URL}/i/${ev.guest_code}`;
+
+const ICONS = {
+  home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>',
+  file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 17h6"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+  doc: '<path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h5"/>',
+  truck: '<path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
+  qr: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3z"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  up: '<path d="M6 15l6-6 6 6"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
+  send: '<path d="M4 12l16-8-6 16-3-7z"/>',
+  out: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
+  check: '<path d="M5 12l5 5L20 7"/>',
+};
+const ic = (n, s = 22, c = 'currentColor') => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
+const badge = (st) => `<span class="badge ${STATUS[st].cls}">${st === 'valide' ? ic('check', 11) : ''}${STATUS[st].label}</span>`;
+const top = (title, back, extra = '') => `<header class="top">${back ? `<a class="back" href="#${back}" aria-label="Retour">${ic('back')}</a>` : ''}<h1 class="t">${title}</h1>${extra}</header>`;
+const lockNote = (txt = 'Verrouillé par BELANIM.FR') => `<div class="lock">${ic('lock', 12)} ${txt}</div>`;
+const wordmark = () => `<span class="wordmark">BELANIM<i>.</i>FR</span>`;
+
+function tabs(active) {
+  const items = [['/home', 'home', 'Accueil'], ['/fiche', 'file', 'Ma fiche'], ['/echanges', 'chat', 'Échanges'], ['/documents', 'doc', 'Documents']];
+  return `<nav class="tabs" aria-label="Navigation">${items.map(([h, i, l]) => `<a class="tab${l === active ? ' on' : ''}" href="#${h}">${ic(i)}<span>${l}</span></a>`).join('')}</nav>`;
+}
+function render(html) { $app.innerHTML = html; window.scrollTo(0, 0); }
+function stopRealtime() { if (S.channel) { sb.removeChannel(S.channel); S.channel = null; } }
+
+// ---------------------------------------------------------------- session
+async function loadSession() {
+  const { data: { session } } = await sb.auth.getSession();
+  S.user = session?.user || null;
+  S.profile = null; S.event = null;
+  if (!S.user) return;
+  const { data: prof } = await sb.from('profiles').select('*').eq('id', S.user.id).maybeSingle();
+  S.profile = prof;
+  if (prof?.role !== 'dj') {
+    const { data: evs } = await sb.from('events').select('*').order('event_date', { ascending: true }).limit(1);
+    S.event = evs?.[0] || null;
+  }
+}
+async function refreshEvent() {
+  if (!S.event) return;
+  const { data } = await sb.from('events').select('*').eq('id', S.event.id).maybeSingle();
+  if (data) S.event = data;
+}
+const isDJ = () => S.profile?.role === 'dj';
+
+// ---------------------------------------------------------------- routeur
+const routes = [
+  [/^\/i\/([A-Za-z0-9]+)$/, viewGuest, 'public'],
+  [/^\/login$/, viewLogin, 'public'],
+  [/^\/code$/, viewCode, 'client0'],
+  [/^\/home$/, viewHome, 'client'],
+  [/^\/fiche$/, viewFiche, 'client'],
+  [/^\/s\/(\w+)$/, (id) => viewSection(S.event, id, false), 'client'],
+  [/^\/echanges$/, () => viewMessages(S.event, false), 'client'],
+  [/^\/documents$/, () => viewDocuments(S.event, false), 'client'],
+  [/^\/invites$/, () => viewGuestsInfo(S.event, false), 'client'],
+  [/^\/dj$/, viewDJ, 'dj'],
+  [/^\/dj\/new$/, viewDJNew, 'dj'],
+  [/^\/dj\/e\/([\w-]+)$/, viewDJEvent, 'dj'],
+  [/^\/dj\/e\/([\w-]+)\/s\/(\w+)$/, async (id, s) => viewSection(await getEvent(id), s, true), 'dj'],
+  [/^\/dj\/e\/([\w-]+)\/echanges$/, async (id) => viewMessages(await getEvent(id), true), 'dj'],
+  [/^\/dj\/e\/([\w-]+)\/documents$/, async (id) => viewDocuments(await getEvent(id), true), 'dj'],
+  [/^\/dj\/e\/([\w-]+)\/invites$/, async (id) => viewGuestsInfo(await getEvent(id), true), 'dj'],
+];
+async function getEvent(id) {
+  const { data, error } = await sb.from('events').select('*').eq('id', id).single();
+  if (error) throw error;
+  return data;
+}
+function homeFor() { return !S.user ? '/login' : isDJ() ? '/dj' : S.event ? '/home' : '/code'; }
+
+async function router() {
+  stopRealtime();
+  const path = (location.hash || '#/').slice(1) || '/';
+  for (const [re, fn, access] of routes) {
+    const m = path.match(re);
+    if (!m) continue;
+    if (access !== 'public') {
+      if (!S.user) return go('/login');
+      if (access === 'dj' && !isDJ()) return go(homeFor());
+      if (access === 'client' && (isDJ() || !S.event)) return go(homeFor());
+      if (access === 'client0' && isDJ()) return go('/dj');
+    }
+    try { await fn(...m.slice(1)); } catch (e) { fail(e); }
+    return;
+  }
+  go(homeFor());
+}
+
+// ---------------------------------------------------------------- connexion
+function viewLogin() {
+  if (S.user) return go(homeFor());
+  render(`<main class="main" style="padding-top: 48px">
+    <div style="text-align: center"><div class="eq" aria-hidden="true"><span style="height:14px"></span><span style="height:26px"></span><span style="height:34px"></span><span style="height:22px"></span><span style="height:30px"></span><span style="height:16px"></span></div>
+    <div class="t" style="font-size: 46px; font-weight: 700; line-height: 1; margin-top: 10px">My Event</div>
+    <div class="small" style="letter-spacing: 2px; margin-top: 6px">by ${wordmark()}</div></div>
+    <p class="muted" style="text-align: center; margin: 18px 0 8px">Votre espace pour préparer votre événement avec votre DJ, pas à pas.</p>
+    <form id="f1" class="card" style="display: flex; flex-direction: column; gap: 14px">
+      <div><label class="lbl" for="email">Votre adresse e-mail</label><input id="email" class="fld" type="email" autocomplete="email" required placeholder="vous@exemple.fr"></div>
+      <button class="btn" type="submit">Recevoir mon code de connexion</button>
+    </form>
+    <form id="f2" class="card" style="display: none; flex-direction: column; gap: 14px">
+      <p class="muted">Un code à 6 chiffres vient de vous être envoyé par e-mail. Pensez à vérifier vos indésirables.</p>
+      <div><label class="lbl" for="otp">Code reçu par e-mail</label><input id="otp" class="fld" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required placeholder="123456"></div>
+      <button class="btn" type="submit">Me connecter</button>
+      <button class="btn ghost" type="button" id="again">Changer d’adresse</button>
+    </form>
+  </main>`);
+  let email = '';
+  const f1 = document.getElementById('f1'), f2 = document.getElementById('f2');
+  f1.onsubmit = async (e) => {
+    e.preventDefault();
+    email = document.getElementById('email').value.trim().toLowerCase();
+    const b = f1.querySelector('button'); b.disabled = true;
+    const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+    b.disabled = false;
+    if (error) return fail(error);
+    f1.style.display = 'none'; f2.style.display = 'flex'; document.getElementById('otp').focus();
+  };
+  f2.onsubmit = async (e) => {
+    e.preventDefault();
+    const token = document.getElementById('otp').value.trim();
+    const b = f2.querySelector('button'); b.disabled = true;
+    const { error } = await sb.auth.verifyOtp({ email, token, type: 'email' });
+    b.disabled = false;
+    if (error) return toast('Code incorrect ou expiré', true);
+    await loadSession(); go(homeFor());
+  };
+  document.getElementById('again').onclick = () => { f2.style.display = 'none'; f1.style.display = 'flex'; };
+}
+
+async function logout() { await sb.auth.signOut(); await loadSession(); go('/login'); }
+
+function viewCode() {
+  if (S.event) return go('/home');
+  render(`${top('Mon événement')}<main class="main">
+    <p class="muted">Saisissez le code d’accès envoyé par BELANIM.FR pour retrouver votre événement.</p>
+    <form id="f" class="card" style="display: flex; flex-direction: column; gap: 14px">
+      <div><label class="lbl" for="code">Code d’accès</label><input id="code" class="fld" required placeholder="ABCD-EFGH" autocapitalize="characters" style="text-transform: uppercase; letter-spacing: 2px"></div>
+      <button class="btn" type="submit">Accéder à mon événement</button>
+    </form>
+    <button class="btn ghost" id="lo">${ic('out', 18)} Se déconnecter</button>
+  </main>`);
+  document.getElementById('f').onsubmit = async (e) => {
+    e.preventDefault();
+    const { error } = await sb.rpc('claim_event', { p_code: document.getElementById('code').value });
+    if (error) return toast('Code invalide ou déjà utilisé', true);
+    await loadSession(); toast('Bienvenue !'); go('/home');
+  };
+  document.getElementById('lo').onclick = logout;
+}
+
+// ---------------------------------------------------------------- client : accueil
+async function loadSections(evId) {
+  const { data, error } = await sb.from('event_sections').select('*').eq('event_id', evId);
+  if (error) throw error;
+  return Object.fromEntries(data.map(r => [r.section, r]));
+}
+function overall(secs) {
+  let n = 0, f = 0;
+  for (const s of SECTIONS) { const p = sectionProgress(s.id, secs[s.id]?.data); n += p.n; f += p.filled; }
+  return n ? Math.round(100 * f / n) : 0;
+}
+
+async function viewHome() {
+  await refreshEvent();
+  const ev = S.event, secs = await loadSections(ev.id), pct = overall(secs);
+  const d = daysLeft(ev.event_date);
+  const todo = SECTIONS.filter(s => secs[s.id]?.status === 'a_remplir').map(s => s.title);
+  const { count: unread } = await sb.from('messages').select('id', { count: 'exact', head: true }).eq('event_id', ev.id).eq('author_role', 'dj');
+  render(`<header class="top" style="justify-content: space-between"><div><div class="small">Bonjour</div><h1 class="t">${esc(ev.title)}</h1></div>
+      <button class="back" id="lo" aria-label="Se déconnecter">${ic('out')}</button></header>
+    <main class="main">
+      <section class="card hero"><div style="font-size: 13px; font-weight: 500">${esc(ev.event_type)} · ${fmtDate(ev.event_date)}</div>
+        <div class="row" style="align-items: baseline; margin-top: 4px"><span class="big">${jLabel(d)}</span>${d > 0 ? '<span>avant le grand jour</span>' : ''}</div>
+        ${ev.venue ? `<div style="font-size: 13px; margin-top: 6px">${esc(ev.venue)}</div>` : ''}</section>
+      <section class="card"><div class="row" style="justify-content: space-between; font-weight: 600; font-size: 14px"><span>Votre fiche est complétée à</span><span>${pct} %</span></div>
+        <div class="bar"><i style="width: ${pct}%"></i></div>
+        <p class="muted" style="font-size: 13px; margin-top: 12px">${todo.length ? `Reste à compléter : <strong style="color: var(--or)">${todo.join(', ')}</strong>.` : 'Toutes les rubriques ont été envoyées. Merci !'}</p></section>
+      <h2 class="t">Préparer ma soirée</h2>
+      <div class="grid2">
+        ${SECTIONS.map(s => `<a class="card tile" href="#/s/${s.id}">${ic(s.icon, 24, 'var(--rouge)')}<b>${s.title}</b>${s.id === 'animations' && ev.material_locked ? `<span class="badge ok">${ic('lock', 11)}Verrouillé</span>` : badge(secs[s.id]?.status || 'a_remplir')}</a>`).join('')}
+        <a class="card tile" href="#/invites">${ic('qr', 24, 'var(--rouge)')}<b>Demandes des invités</b><span class="badge ok">QR code</span></a>
+        <a class="card tile" href="#/echanges">${ic('chat', 24, 'var(--rouge)')}<b>Échanges</b><span class="badge ok">${unread || 0} message${unread > 1 ? 's' : ''} du DJ</span></a>
+      </div>
+    </main>${tabs('Accueil')}`);
+  document.getElementById('lo').onclick = logout;
+}
+
+async function viewFiche() {
+  const secs = await loadSections(S.event.id);
+  render(`${top('Ma fiche', '/home')}<main class="main"><ul class="list">
+    ${SECTIONS.map(s => { const p = sectionProgress(s.id, secs[s.id]?.data); return `<li><a class="card row" href="#/s/${s.id}" style="text-decoration: none; gap: 12px">${ic(s.icon, 24, 'var(--rouge)')}<span style="flex: 1"><b>${s.title}</b><br><span class="small">${p.filled}/${p.n} renseigné${p.filled > 1 ? 's' : ''}</span></span>${badge(secs[s.id]?.status || 'a_remplir')}</a></li>`; }).join('')}
+  </ul></main>${tabs('Ma fiche')}`);
+}
+
+// ---------------------------------------------------------------- rubrique (client et DJ)
+function fieldHTML(f, v, ro, dj, locked) {
+  const id = 'f_' + f.key;
+  const dis = ro ? ' disabled' : '';
+  const lockBox = dj ? `<label class="small row" style="margin-top: 6px; gap: 6px; cursor: pointer"><input type="checkbox" data-lock="${f.key}"${locked ? ' checked' : ''}> Verrouiller ce champ pour le client</label>` : (locked ? lockNote() : '');
+  let inner = '';
+  switch (f.type) {
+    case 'textarea': inner = `<label class="lbl" for="${id}">${f.label}</label><textarea id="${id}" class="fld" data-k="${f.key}"${dis}>${esc(v)}</textarea>`; break;
+    case 'choice': case 'multi': {
+      const t = f.type === 'choice' ? 'radio' : 'checkbox';
+      const vals = Array.isArray(v) ? v : (v ? [v] : []);
+      inner = `<fieldset style="border: 0; margin: 0; padding: 0"><legend class="lbl">${f.label}</legend><div class="chips">${f.options.map(o => `<label class="chip"><input type="${t}" name="${id}" value="${esc(o)}" data-k="${f.key}" data-t="${f.type}"${vals.includes(o) ? ' checked' : ''}${dis}>${esc(o)}</label>`).join('')}</div></fieldset>`;
+      break;
+    }
+    case 'toggle': inner = `<label class="card switch"><span>${f.label}</span><input type="checkbox" data-k="${f.key}" data-t="toggle"${v ? ' checked' : ''}${dis}></label>`; break;
+    case 'songs': {
+      const list = Array.isArray(v) ? v : [];
+      inner = `<div class="lbl">${f.label}</div><ul class="list" data-songs="${f.key}">${list.map((s, i) => `<li class="item-row"><label class="sr" for="${id}_${i}">Titre ${i + 1}</label><input id="${id}_${i}" class="fld" value="${esc(s)}" placeholder="Titre – Artiste" data-song="${f.key}"${dis}>${ro ? '' : `<button type="button" class="icon-btn" data-del-song="${f.key}" data-i="${i}" aria-label="Supprimer">${ic('x', 18)}</button>`}</li>`).join('')}</ul>
+        ${ro || (f.max && list.length >= f.max) ? '' : `<button type="button" class="btn ghost sm" data-add-song="${f.key}" style="margin-top: 8px">${ic('plus', 16)} Ajouter un titre</button>`}`;
+      break;
+    }
+    case 'timeline': {
+      const list = Array.isArray(v) ? v : [];
+      inner = `<ol class="list">${list.map((m, i) => `<li class="card moment" data-moment="${i}">
+          <div><label class="lbl" for="mh${i}">Heure</label><input id="mh${i}" class="fld" type="time" value="${esc(m.heure)}" data-mk="heure"${dis}></div>
+          <div><label class="lbl" for="mm${i}">Moment</label><input id="mm${i}" class="fld" value="${esc(m.moment)}" placeholder="Ex. : entrée des mariés" data-mk="moment"${dis}></div>
+          <div class="full"><label class="lbl" for="mz${i}">Musique / notes</label><input id="mz${i}" class="fld" value="${esc(m.musique)}" placeholder="Titre – Artiste, consignes…" data-mk="musique"${dis}></div>
+          ${ro ? '' : `<div class="full row" style="justify-content: flex-end"><button type="button" class="icon-btn" data-mv="${i}" data-dir="-1" aria-label="Monter">${ic('up', 18)}</button><button type="button" class="icon-btn" data-mv="${i}" data-dir="1" aria-label="Descendre">${ic('down', 18)}</button><button type="button" class="icon-btn" data-del-m="${i}" aria-label="Supprimer ce moment">${ic('x', 18)}</button></div>`}
+        </li>`).join('')}</ol>
+        ${ro ? '' : `<button type="button" class="btn ghost" data-add-m>${ic('plus', 18)} Ajouter un moment</button>`}`;
+      break;
+    }
+    default: inner = `<label class="lbl" for="${id}">${f.label}</label><input id="${id}" class="fld" type="${f.type}" value="${esc(v)}" data-k="${f.key}"${f.type === 'number' ? ' min="0" inputmode="numeric"' : ''}${dis}>`;
+  }
+  return `<div data-field="${f.key}">${inner}${lockBox}</div>`;
+}
+
+function collect(form, def, draft) {
+  for (const f of def.fields) {
+    const box = form.querySelector(`[data-field="${f.key}"]`);
+    if (!box) continue;
+    if (f.type === 'choice') { const c = box.querySelector('input:checked'); draft[f.key] = c ? c.value : ''; }
+    else if (f.type === 'multi') draft[f.key] = [...box.querySelectorAll('input:checked')].map(i => i.value);
+    else if (f.type === 'toggle') draft[f.key] = box.querySelector('input[data-t="toggle"]').checked;
+    else if (f.type === 'songs') draft[f.key] = [...box.querySelectorAll('[data-song]')].map(i => i.value.trim());
+    else if (f.type === 'timeline') draft[f.key] = [...box.querySelectorAll('[data-moment]')].map(li => ({ heure: li.querySelector('[data-mk="heure"]').value, moment: li.querySelector('[data-mk="moment"]').value.trim(), musique: li.querySelector('[data-mk="musique"]').value.trim() }));
+    else { const el = box.querySelector('[data-k]'); draft[f.key] = f.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value.trim(); }
+  }
+  return draft;
+}
+
+async function viewSection(ev, sectionId, dj) {
+  const def = SECTION_BY_ID[sectionId];
+  if (!def || !ev) return go(homeFor());
+  const { data: row, error } = await sb.from('event_sections').select('*').eq('event_id', ev.id).eq('section', sectionId).single();
+  if (error) throw error;
+  let draft = structuredClone(row.data || {});
+  let locks = new Set(row.locked_fields || []);
+  const base = dj ? `/dj/e/${ev.id}` : '';
+  const materialLocked = sectionId === 'animations' && ev.material_locked;
+
+  const draw = () => {
+    const ro = (f) => !dj && (row.status === 'valide' || locks.has(f.key) || (f.material && ev.material_locked));
+    const clean = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Array.isArray(v) && def.fields.find(f => f.key === k)?.type === 'songs' ? v.filter(Boolean) : v]));
+    render(`${top(def.title, dj ? base : '/home', badge(row.status))}<main class="main">
+      ${dj ? `<p class="muted">Fiche de <strong style="color: #fff">${esc(ev.title)}</strong> · ${fmtShort(ev.event_date)}</p>` : `<p class="muted">${def.intro}</p>`}
+      ${!dj && row.status === 'valide' ? `<div class="card notice">${ic('lock', 20, 'var(--or)')}<span><strong>Rubrique validée par BELANIM.FR.</strong><br>Pour un changement, écrivez-nous dans Échanges.</span></div>` : ''}
+      ${materialLocked && !dj ? `<div class="card notice">${ic('lock', 20, 'var(--or)')}<span><strong>Matériel verrouillé.</strong><br>Votre devis est signé. Toute modification du matériel entraîne un devis modifié à signer.</span></div>` : ''}
+      ${materialLocked && dj ? `<div class="card notice">${ic('lock', 20, 'var(--or)')}<span>Le matériel est verrouillé pour le client (devis signé).</span></div>` : ''}
+      <form id="form" style="display: flex; flex-direction: column; gap: 14px">
+        ${def.fields.map(f => fieldHTML(f, draft[f.key], ro(f), dj, locks.has(f.key) || (!dj && f.material && ev.material_locked))).join('')}
+        ${dj ? `<button class="btn" type="submit">Enregistrer</button>
+              <div class="grid2"><button type="button" class="btn ${row.status === 'valide' ? 'ghost' : ''}" id="validate"${row.status === 'valide' ? ' disabled' : ''}>${ic('check', 18)} Valider</button><button type="button" class="btn ghost" id="reopen"${row.status === 'a_remplir' ? ' disabled' : ''}>Rouvrir</button></div>`
+            : row.status === 'valide' ? '' : `<button class="btn ghost" type="submit">Enregistrer</button><button class="btn" type="button" id="sendv">Envoyer pour validation</button>`}
+      </form>
+      ${materialLocked && !dj ? `<form id="matreq" class="card" style="display: flex; flex-direction: column; gap: 10px"><label class="lbl" for="mr">Demander une modification du matériel</label><textarea id="mr" class="fld" required placeholder="Ex. : ajouter le vidéoprojecteur pour la projection de photos"></textarea><button class="btn ghost">Envoyer la demande</button><span class="small">BELANIM.FR vous enverra un devis modifié. Le changement s’applique après sa signature.</span></form>` : ''}
+    </main>${dj ? '' : tabs('Ma fiche')}`);
+
+    const form = document.getElementById('form');
+    const sync = () => collect(form, def, draft);
+    form.querySelectorAll('[data-add-song]').forEach(b => b.onclick = () => { sync(); (draft[b.dataset.addSong] ||= []).push(''); draw(); });
+    form.querySelectorAll('[data-del-song]').forEach(b => b.onclick = () => { sync(); draft[b.dataset.delSong].splice(+b.dataset.i, 1); draw(); });
+    form.querySelectorAll('[data-add-m]').forEach(b => b.onclick = () => { sync(); (draft.moments ||= []).push({ heure: '', moment: '', musique: '' }); draw(); });
+    form.querySelectorAll('[data-del-m]').forEach(b => b.onclick = () => { sync(); draft.moments.splice(+b.dataset.delM, 1); draw(); });
+    form.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => {
+      sync(); const i = +b.dataset.mv, j = i + +b.dataset.dir, m = draft.moments;
+      if (j < 0 || j >= m.length) return; [m[i], m[j]] = [m[j], m[i]]; draw();
+    });
+    form.querySelectorAll('[data-lock]').forEach(c => c.onchange = () => { c.checked ? locks.add(c.dataset.lock) : locks.delete(c.dataset.lock); });
+
+    const save = async (status) => {
+      sync();
+      const patch = { data: clean(draft) };
+      if (dj) patch.locked_fields = [...locks];
+      if (status) patch.status = status;
+      const { data, error } = await sb.from('event_sections').update(patch).eq('event_id', ev.id).eq('section', sectionId).select().single();
+      if (error) { fail(error); return false; }
+      Object.assign(row, data); draft = structuredClone(data.data); locks = new Set(data.locked_fields);
+      return true;
+    };
+    form.onsubmit = async (e) => { e.preventDefault(); if (await save()) { toast('Enregistré'); draw(); } };
+    const sendv = document.getElementById('sendv');
+    if (sendv) sendv.onclick = async () => {
+      if (await save('envoye')) {
+        await sb.from('messages').insert({ event_id: ev.id, author_id: S.user.id, author_role: 'client', body: `J’ai envoyé « ${def.title} » pour validation.` });
+        toast('Envoyé à BELANIM.FR'); go('/home');
+      }
+    };
+    const v = document.getElementById('validate');
+    if (v) v.onclick = async () => {
+      if (await save('valide')) {
+        await sb.from('messages').insert({ event_id: ev.id, author_id: S.user.id, author_role: 'dj', body: `J’ai validé « ${def.title} ».` });
+        toast('Rubrique validée'); draw();
+      }
+    };
+    const r = document.getElementById('reopen');
+    if (r) r.onclick = async () => { if (await save('a_remplir')) { toast('Rubrique rouverte au client'); draw(); } };
+    const mr = document.getElementById('matreq');
+    if (mr) mr.onsubmit = async (e) => {
+      e.preventDefault();
+      const body = document.getElementById('mr').value.trim();
+      const { error } = await sb.from('material_requests').insert({ event_id: ev.id, body });
+      if (error) return fail(error);
+      await sb.from('messages').insert({ event_id: ev.id, author_id: S.user.id, author_role: 'client', body: `Demande de modification du matériel : ${body}` });
+      toast('Demande envoyée'); document.getElementById('mr').value = '';
+    };
+  };
+  draw();
+}
+
+// ---------------------------------------------------------------- échanges
+async function viewMessages(ev, dj) {
+  const draw = async () => {
+    const { data: msgs, error } = await sb.from('messages').select('*').eq('event_id', ev.id).order('created_at');
+    if (error) throw error;
+    const me = dj ? 'dj' : 'client';
+    const list = document.getElementById('msgs');
+    const html = msgs.length ? msgs.map(m => m.author_role === 'systeme'
+      ? `<div class="msg sys">${esc(m.body)} · ${fmtDT(m.created_at)}</div>`
+      : `<div class="msg ${m.author_role === me ? 'me' : 'them'}"><div class="small" style="margin-bottom: 4px">${m.author_role === 'dj' ? 'BELANIM.FR' : (dj ? esc(ev.title) : 'Vous')} · ${fmtDT(m.created_at)}</div><div class="bubble">${esc(m.body)}</div></div>`).join('')
+      : '<p class="muted" style="text-align: center">Aucun message pour le moment.</p>';
+    if (list) { list.innerHTML = html; window.scrollTo(0, document.body.scrollHeight); }
+  };
+  render(`${top('Échanges', dj ? `/dj/e/${ev.id}` : '/home')}<main class="main">
+    <p class="small" style="text-align: center">Chaque échange est daté et conservé : c’est la main courante de votre événement.</p>
+    <div id="msgs" class="msgs"></div></main>
+    <form id="send" class="composer"><label for="body" class="sr">Votre message</label><textarea id="body" class="fld" rows="1" required placeholder="${dj ? 'Écrire au client…' : 'Écrire à BELANIM.FR…'}" style="min-height: 48px; resize: none"></textarea><button class="btn" style="width: 52px; padding: 0" aria-label="Envoyer">${ic('send', 20)}</button></form>
+    ${dj ? '' : tabs('Échanges')}`);
+  await draw();
+  document.getElementById('send').onsubmit = async (e) => {
+    e.preventDefault();
+    const t = document.getElementById('body');
+    const body = t.value.trim(); if (!body) return;
+    const { error } = await sb.from('messages').insert({ event_id: ev.id, author_id: S.user.id, author_role: dj ? 'dj' : 'client', body });
+    if (error) return fail(error);
+    t.value = ''; draw();
+  };
+  S.channel = sb.channel('msg-' + ev.id).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `event_id=eq.${ev.id}` }, () => draw()).subscribe();
+}
+
+// ---------------------------------------------------------------- documents (v0.1 : liste)
+async function viewDocuments(ev, dj) {
+  const { data: docs, error } = await sb.from('documents').select('*').eq('event_id', ev.id).order('created_at');
+  if (error) throw error;
+  const lab = { a_signer: ['todo', 'À signer'], signe: ['ok', 'Signé'], paye: ['ok', 'Payé'], a_venir: ['wait', 'À venir'], info: ['ok', 'Info'] };
+  render(`${top('Documents', dj ? `/dj/e/${ev.id}` : '/home')}<main class="main">
+    <p class="muted">Devis, contrat et factures de votre événement.</p>
+    ${docs.length ? `<ul class="list">${docs.map(d => `<li class="card row" style="gap: 12px">${ic('doc', 26, 'var(--rouge)')}<span style="flex: 1"><b>${esc(d.title)}</b><br><span class="badge ${lab[d.status][0]}">${lab[d.status][1]}</span></span></li>`).join('')}</ul>`
+      : `<div class="card"><p class="muted">Vos documents apparaîtront ici dès que BELANIM.FR les aura déposés.</p></div>`}
+    ${dj ? `<p class="small">Le dépôt de fichiers (PDF) arrive dans la prochaine version.</p>` : ''}
+  </main>${dj ? '' : tabs('Documents')}`);
+}
+
+// ---------------------------------------------------------------- QR code invités
+async function drawQR(el, text) {
+  try {
+    const QR = (await import('https://esm.sh/qrcode@1.5.4')).default;
+    el.innerHTML = `<img alt="QR code des demandes invités" src="${await QR.toDataURL(text, { margin: 1, width: 440, color: { dark: '#000000', light: '#ffffff' } })}">`;
+  } catch (e) { console.warn(e); el.innerHTML = '<p class="small" style="color:#000">QR indisponible : utilisez le lien.</p>'; }
+}
+async function viewGuestsInfo(ev, dj) {
+  const url = guestUrl(ev);
+  const win = ev.guests_open_from ? `du ${fmtDT(ev.guests_open_from)} au ${fmtDT(ev.guests_open_to)}` : 'le jour J (horaires à fixer par BELANIM.FR)';
+  const pol = { refus: 'pas de demandes', accord: 'demandes acceptées', conditions: 'accord sous conditions' }[ev.request_policy];
+  render(`${top('Invités', dj ? `/dj/e/${ev.id}` : '/home')}<main class="main">
+    <section class="card" style="display: flex; flex-direction: column; gap: 12px; text-align: center">
+      <div class="qr" id="qr"></div>
+      <div class="t" style="font-size: 18px">QR code unique de votre soirée</div>
+      <div class="code">${esc(url)}</div>
+      <p class="muted" style="font-size: 13px">Vos invités scannent ce code pour proposer des titres. Actif ${win}. Règle : <strong style="color: #fff">${pol}</strong>${ev.request_conditions ? ` (${esc(ev.request_conditions)})` : ''}.</p>
+      <button class="btn ghost" id="copy">Copier le lien</button>
+    </section>
+    ${dj ? '<div id="reqs"></div>' : ''}
+  </main>${dj ? '' : tabs('')}`);
+  drawQR(document.getElementById('qr'), url);
+  document.getElementById('copy').onclick = () => navigator.clipboard.writeText(url).then(() => toast('Lien copié'));
+  if (dj) {
+    const load = async () => {
+      const { data } = await sb.from('song_requests').select('*').eq('event_id', ev.id).order('created_at', { ascending: false });
+      const lab = { en_attente: ['wait', 'En attente'], accepte: ['ok', 'Accepté'], refuse: ['todo', 'Refusé'], joue: ['ok', 'Joué'] };
+      document.getElementById('reqs').innerHTML = `<h2 class="t">Demandes reçues (${data.length})</h2><ul class="list">${data.map(r => `<li class="card" style="display: flex; flex-direction: column; gap: 8px"><span class="row" style="justify-content: space-between"><b>${esc(r.title)}${r.artist ? ' – ' + esc(r.artist) : ''}</b><span class="badge ${lab[r.status][0]}">${lab[r.status][1]}</span></span><span class="small">${r.guest_name ? 'Par ' + esc(r.guest_name) + ' · ' : ''}${fmtDT(r.created_at)}</span>
+        <span class="row"><button class="btn sm" data-st="accepte" data-id="${r.id}">Accepter</button><button class="btn sm ghost" data-st="refuse" data-id="${r.id}">Refuser</button><button class="btn sm ghost" data-st="joue" data-id="${r.id}">Joué</button></span></li>`).join('')}</ul>`;
+      document.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => { await sb.from('song_requests').update({ status: b.dataset.st }).eq('id', b.dataset.id); load(); });
+    };
+    await load();
+    S.channel = sb.channel('req-' + ev.id).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'song_requests', filter: `event_id=eq.${ev.id}` }, () => load()).subscribe();
+  }
+}
+
+// Page publique des invités (sans compte)
+function viewGuest(code) {
+  render(`<main class="main" style="padding-top: 40px">
+    <div style="text-align: center">${wordmark()}<div class="t" style="font-size: 34px; font-weight: 700; margin-top: 10px">Une envie de titre ?</div>
+    <p class="muted">Proposez une chanson au DJ. Il fera de son mieux pour la placer au bon moment !</p></div>
+    <form id="g" class="card" style="display: flex; flex-direction: column; gap: 14px">
+      <div><label class="lbl" for="ti">Titre</label><input id="ti" class="fld" required maxlength="200"></div>
+      <div><label class="lbl" for="ar">Artiste</label><input id="ar" class="fld" maxlength="200"></div>
+      <div><label class="lbl" for="pr">Votre prénom (facultatif)</label><input id="pr" class="fld" maxlength="60"></div>
+      <button class="btn">Envoyer au DJ</button>
+    </form>
+    <p class="small" style="text-align: center">Les demandes ne sont actives que pendant la soirée.</p>
+  </main>`);
+  document.getElementById('g').onsubmit = async (e) => {
+    e.preventDefault();
+    const b = e.target.querySelector('button'); b.disabled = true;
+    const { error } = await sb.rpc('submit_song_request', { p_guest_code: code, p_title: document.getElementById('ti').value, p_artist: document.getElementById('ar').value, p_guest_name: document.getElementById('pr').value });
+    b.disabled = false;
+    if (error) return toast(error.message, true);
+    toast('Demande envoyée, merci !'); e.target.reset();
+  };
+}
+
+// ---------------------------------------------------------------- espace DJ
+async function viewDJ() {
+  const { data: evs, error } = await sb.from('events').select('*, event_sections(section,status)').order('event_date');
+  if (error) throw error;
+  const { data: mats } = await sb.from('material_requests').select('event_id').eq('status', 'en_attente');
+  const pendingMat = new Set((mats || []).map(m => m.event_id));
+  const upcoming = evs.filter(e => daysLeft(e.event_date) >= -1), past = evs.filter(e => daysLeft(e.event_date) < -1);
+  const card = (e) => {
+    const sent = e.event_sections.filter(s => s.status === 'envoye').length;
+    const st = pendingMat.has(e.id) ? ['wait', 'Demande matériel'] : sent ? ['todo', `${sent} à valider`] : e.event_sections.every(s => s.status === 'valide') ? ['ok', 'Tout validé'] : ['wait', 'En cours'];
+    return `<li><a class="card" href="#/dj/e/${e.id}" style="display: flex; flex-direction: column; gap: 6px; text-decoration: none">
+      <span class="row" style="justify-content: space-between"><b style="font-size: 16px">${esc(e.title)}</b><span class="badge ${st[0]}">${st[1]}</span></span>
+      <span class="small">${esc(e.event_type)} · ${fmtShort(e.event_date)} · ${jLabel(daysLeft(e.event_date))}</span>
+      <span class="small" style="color: var(--or)">${e.client_user_id ? 'Client connecté' : 'Client pas encore connecté'} · code ${esc(e.access_code)}</span></a></li>`;
+  };
+  render(`<header class="top" style="justify-content: space-between"><div><div class="small">Espace DJ</div>${wordmark()}</div><button class="back" id="lo" aria-label="Se déconnecter">${ic('out')}</button></header>
+    <main class="main">
+      <a class="btn" href="#/dj/new">${ic('plus', 18)} Créer un événement</a>
+      <h2 class="t">À venir (${upcoming.length})</h2>
+      ${upcoming.length ? `<ul class="list">${upcoming.map(card).join('')}</ul>` : '<p class="muted">Aucun événement à venir.</p>'}
+      ${past.length ? `<h2 class="t">Passés</h2><ul class="list">${past.map(card).join('')}</ul>` : ''}
+    </main>`);
+  document.getElementById('lo').onclick = logout;
+}
+
+function viewDJNew() {
+  render(`${top('Nouvel événement', '/dj')}<main class="main">
+    <form id="f" style="display: flex; flex-direction: column; gap: 14px">
+      <div><label class="lbl" for="ti">Nom de l’événement (affiché au client)</label><input id="ti" class="fld" required placeholder="Ex. : Julie & Thomas"></div>
+      <div><label class="lbl" for="ty">Type</label><select id="ty" class="fld">${['Mariage', 'Anniversaire', 'Soirée d’entreprise', 'Soirée privée', 'Autre'].map(t => `<option>${t}</option>`).join('')}</select></div>
+      <div><label class="lbl" for="da">Date</label><input id="da" class="fld" type="date" required></div>
+      <div><label class="lbl" for="ve">Lieu</label><input id="ve" class="fld"></div>
+      <div><label class="lbl" for="em">E-mail du client</label><input id="em" class="fld" type="email"></div>
+      <button class="btn">Créer et générer les codes</button>
+    </form></main>`);
+  document.getElementById('f').onsubmit = async (e) => {
+    e.preventDefault();
+    const { data, error } = await sb.from('events').insert({
+      title: document.getElementById('ti').value.trim(), event_type: document.getElementById('ty').value,
+      event_date: document.getElementById('da').value, venue: document.getElementById('ve').value.trim() || null,
+      client_email: document.getElementById('em').value.trim() || null,
+    }).select().single();
+    if (error) return fail(error);
+    toast('Événement créé'); go(`/dj/e/${data.id}`);
+  };
+}
+
+async function viewDJEvent(id) {
+  const ev = await getEvent(id);
+  const secs = await loadSections(ev.id);
+  const { data: mats } = await sb.from('material_requests').select('*').eq('event_id', ev.id).order('created_at', { ascending: false });
+  const invite = `Bonjour,\n\nVotre espace My Event by BELANIM.FR est prêt pour préparer votre ${ev.event_type.toLowerCase()} du ${fmtShort(ev.event_date)}.\n\n1. Rendez-vous sur ${APP_URL}\n2. Connectez-vous avec votre e-mail${ev.client_email ? ' (' + ev.client_email + ')' : ''}\n3. Saisissez votre code d’accès : ${ev.access_code}\n\nÀ très vite !\nBELANIM.FR`;
+  const local = (d) => d ? new Date(new Date(d).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+  render(`${top(esc(ev.title), '/dj')}<main class="main">
+    <section class="card hero"><div style="font-size: 13px">${esc(ev.event_type)} · ${fmtDate(ev.event_date)}</div><div class="row" style="align-items: baseline"><span class="big">${jLabel(daysLeft(ev.event_date))}</span></div>${ev.venue ? `<div style="font-size: 13px">${esc(ev.venue)}</div>` : ''}</section>
+    <section class="card" style="display: flex; flex-direction: column; gap: 10px">
+      <div class="lbl" style="margin: 0">Code d’accès client</div><div class="code">${esc(ev.access_code)}</div>
+      <span class="small">${ev.client_user_id ? '✓ Le client est connecté à son espace.' : 'Le client ne s’est pas encore connecté.'}</span>
+      <button class="btn ghost sm" id="cpinv" style="width: 100%">Copier le message d’invitation</button>
+    </section>
+    <h2 class="t">Fiche du client</h2>
+    <ul class="list">${SECTIONS.map(s => { const p = sectionProgress(s.id, secs[s.id]?.data); return `<li><a class="card row" href="#/dj/e/${ev.id}/s/${s.id}" style="text-decoration: none; gap: 12px">${ic(s.icon, 22, 'var(--rouge)')}<span style="flex: 1"><b>${s.title}</b><br><span class="small">${p.filled}/${p.n} renseigné${p.filled > 1 ? 's' : ''}</span></span>${badge(secs[s.id]?.status || 'a_remplir')}</a></li>`; }).join('')}</ul>
+    <div class="grid2"><a class="btn ghost" href="#/dj/e/${ev.id}/echanges">${ic('chat', 18)} Échanges</a><a class="btn ghost" href="#/dj/e/${ev.id}/invites">${ic('qr', 18)} Invités</a></div>
+    <h2 class="t">Devis et matériel</h2>
+    <label class="card switch"><span><b>Devis signé</b><br><span class="small">${ev.quote_signed_at ? 'Signé le ' + fmtDT(ev.quote_signed_at) : 'Verrouille automatiquement le matériel'}</span></span><input type="checkbox" id="signed"${ev.quote_signed_at ? ' checked' : ''}></label>
+    <label class="card switch"><span><b>Matériel verrouillé</b><br><span class="small">Le client ne peut plus modifier le matériel</span></span><input type="checkbox" id="mlock"${ev.material_locked ? ' checked' : ''}></label>
+    ${mats?.length ? `<ul class="list">${mats.map(m => `<li class="card" style="display: flex; flex-direction: column; gap: 8px; border-color: ${m.status === 'en_attente' ? 'var(--or)' : 'var(--bord)'}"><b>Demande de modification</b><span style="font-size: 14px">${esc(m.body)}</span><span class="small">${fmtDT(m.created_at)}</span>
+      <select class="fld" data-mat="${m.id}" aria-label="Statut de la demande">${[['en_attente', 'En attente'], ['devis_envoye', 'Devis modifié envoyé'], ['acceptee', 'Acceptée'], ['refusee', 'Refusée']].map(([v, l]) => `<option value="${v}"${m.status === v ? ' selected' : ''}>${l}</option>`).join('')}</select></li>`).join('')}</ul>` : ''}
+    <h2 class="t">Demandes des invités</h2>
+    <form id="gw" class="card" style="display: flex; flex-direction: column; gap: 12px">
+      <div class="grid2"><div><label class="lbl" for="gf">Ouverture</label><input id="gf" class="fld" type="datetime-local" value="${local(ev.guests_open_from)}"></div><div><label class="lbl" for="gt">Fermeture</label><input id="gt" class="fld" type="datetime-local" value="${local(ev.guests_open_to)}"></div></div>
+      <div><label class="lbl" for="gp">Règle</label><select id="gp" class="fld">${[['refus', 'Refus'], ['accord', 'Accord'], ['conditions', 'Accord sous conditions']].map(([v, l]) => `<option value="${v}"${ev.request_policy === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div><label class="lbl" for="gc">Conditions</label><input id="gc" class="fld" value="${esc(ev.request_conditions)}"></div>
+      <button class="btn ghost">Enregistrer</button>
+    </form>
+  </main>`);
+  document.getElementById('cpinv').onclick = () => navigator.clipboard.writeText(invite).then(() => toast('Message copié : collez-le dans un e-mail ou un SMS'));
+  const upd = async (patch, msg) => { const { error } = await sb.from('events').update(patch).eq('id', ev.id); if (error) return fail(error); toast(msg); viewDJEvent(id); };
+  document.getElementById('signed').onchange = (e) => upd({ quote_signed_at: e.target.checked ? new Date().toISOString() : null }, e.target.checked ? 'Devis signé : matériel verrouillé' : 'Signature retirée');
+  document.getElementById('mlock').onchange = (e) => upd({ material_locked: e.target.checked }, e.target.checked ? 'Matériel verrouillé' : 'Matériel déverrouillé');
+  document.querySelectorAll('[data-mat]').forEach(s => s.onchange = async () => { await sb.from('material_requests').update({ status: s.value }).eq('id', s.dataset.mat); toast('Statut mis à jour'); });
+  document.getElementById('gw').onsubmit = (e) => {
+    e.preventDefault();
+    const f = document.getElementById('gf').value, t = document.getElementById('gt').value;
+    upd({ guests_open_from: f ? new Date(f).toISOString() : null, guests_open_to: t ? new Date(t).toISOString() : null, request_policy: document.getElementById('gp').value, request_conditions: document.getElementById('gc').value.trim() || null }, 'Réglages invités enregistrés');
+  };
+}
+
+// ---------------------------------------------------------------- démarrage
+sb.auth.onAuthStateChange((evt) => { if (evt === 'SIGNED_OUT') { S.user = null; S.profile = null; S.event = null; } });
+window.addEventListener('hashchange', router);
+(async () => {
+  try { await loadSession(); } catch (e) { fail(e); }
+  router();
+})();

@@ -1,0 +1,15 @@
+[build]
+  publish = "."
+
+# Lien du QR code invités : myevent.belanim.fr/i/CODE
+[[redirects]]
+  from = "/i/:code"
+  to = "/#/i/:code"
+  status = 302
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Content-Type-Options = "nosniff"
