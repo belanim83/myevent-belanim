@@ -108,6 +108,7 @@ const routes = [
   [/^\/invites$/, () => viewGuestsInfo(S.event, false), 'client'],
   [/^\/dj$/, viewDJ, 'dj'],
   [/^\/dj\/new$/, viewDJNew, 'dj'],
+  [/^\/dj\/spotify\?(.*)$/, viewSpotifyReturn, 'dj'],
   [/^\/dj\/e\/([\w-]+)$/, viewDJEvent, 'dj'],
   [/^\/dj\/e\/([\w-]+)\/s\/(\w+)$/, async (id, s) => viewSection(await getEvent(id), s, true), 'dj'],
   [/^\/dj\/e\/([\w-]+)\/echanges$/, async (id) => viewMessages(await getEvent(id), true), 'dj'],
@@ -465,9 +466,20 @@ async function viewGuestsInfo(ev, dj) {
     const load = async () => {
       const { data } = await sb.from('song_requests').select('*').eq('event_id', ev.id).order('created_at', { ascending: false });
       const lab = { en_attente: ['wait', 'En attente'], accepte: ['ok', 'Accepté'], refuse: ['todo', 'Refusé'], joue: ['ok', 'Joué'] };
-      document.getElementById('reqs').innerHTML = `<h2 class="t">Demandes reçues (${data.length})</h2><ul class="list">${data.map(r => `<li class="card" style="display: flex; flex-direction: column; gap: 8px"><span class="row" style="gap: 10px">${trackLine({ title: r.title, artist: r.artist, cover: r.cover_url })}<span class="badge ${lab[r.status][0]}">${lab[r.status][1]}</span></span><span class="small">${r.guest_name ? 'Par ' + esc(r.guest_name) + ' · ' : ''}${fmtDT(r.created_at)}</span>
+      const addToPlaylist = async (id) => {
+        try { const r = await spotifyCall('ajouter', { request_id: id }); ev.spotify_playlist_id = r.playlist_id; toast(r.created ? 'Playlist de la soirée créée, titre ajouté' : 'Titre ajouté à la playlist'); }
+        catch (e) { toast(e.message, true); }
+      };
+      document.getElementById('reqs').innerHTML = `${ev.spotify_playlist_id ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://open.spotify.com/playlist/${esc(ev.spotify_playlist_id)}">${ic('music', 18)} Ouvrir la playlist de la soirée</a>` : ''}<h2 class="t">Demandes reçues (${data.length})</h2><ul class="list">${data.map(r => `<li class="card" style="display: flex; flex-direction: column; gap: 8px"><span class="row" style="gap: 10px">${trackLine({ title: r.title, artist: r.artist, cover: r.cover_url })}<span class="badge ${lab[r.status][0]}">${lab[r.status][1]}</span></span><span class="small">${r.guest_name ? 'Par ' + esc(r.guest_name) + ' · ' : ''}${fmtDT(r.created_at)}${r.in_playlist ? ' · <span style="color: var(--or)">✓ dans la playlist</span>' : ''}</span>
+        ${r.status === 'accepte' && r.spotify_track_id && !r.in_playlist ? `<button class="btn sm" data-pl="${r.id}" style="width: 100%">${ic('plus', 16)} Ajouter à la playlist de la soirée</button>` : ''}
         <span class="row"><button class="btn sm" data-st="accepte" data-id="${r.id}">Accepter</button><button class="btn sm ghost" data-st="refuse" data-id="${r.id}">Refuser</button><button class="btn sm ghost" data-st="joue" data-id="${r.id}">Joué</button></span><a class="btn sm ghost" style="width: 100%" target="_blank" rel="noopener" href="${r.spotify_track_id ? `https://open.spotify.com/track/${esc(r.spotify_track_id)}` : `https://open.spotify.com/search/${encodeURIComponent((r.title + ' ' + (r.artist || '')).trim())}`}">${ic('music', 16)} ${r.spotify_track_id ? 'Ouvrir le titre dans Spotify' : 'Chercher dans Spotify'}</a></li>`).join('')}</ul>`;
-      document.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => { await sb.from('song_requests').update({ status: b.dataset.st }).eq('id', b.dataset.id); load(); });
+      document.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => {
+        await sb.from('song_requests').update({ status: b.dataset.st }).eq('id', b.dataset.id);
+        const r = data.find(x => x.id === b.dataset.id);
+        if (b.dataset.st === 'accepte' && r?.spotify_track_id && !r.in_playlist) await addToPlaylist(r.id);
+        load();
+      });
+      document.querySelectorAll('[data-pl]').forEach(b => b.onclick = async () => { b.disabled = true; await addToPlaylist(b.dataset.pl); load(); });
     };
     await load();
     S.channel = sb.channel('req-' + ev.id).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'song_requests', filter: `event_id=eq.${ev.id}` }, () => load()).subscribe();
@@ -575,11 +587,50 @@ async function viewDJ() {
   render(`<header class="top" style="justify-content: space-between"><div><div class="small">Espace DJ</div>${wordmark()}</div><button class="back" id="lo" aria-label="Se déconnecter">${ic('out')}</button></header>
     <main class="main">
       <a class="btn" href="#/dj/new">${ic('plus', 18)} Créer un événement</a>
+      <section class="card row" id="spo" style="gap: 12px; justify-content: space-between"><span class="small">Spotify : vérification…</span></section>
       <h2 class="t">À venir (${upcoming.length})</h2>
       ${upcoming.length ? `<ul class="list">${upcoming.map(card).join('')}</ul>` : '<p class="muted">Aucun événement à venir.</p>'}
       ${past.length ? `<h2 class="t">Passés</h2><ul class="list">${past.map(card).join('')}</ul>` : ''}
     </main>`);
   document.getElementById('lo').onclick = logout;
+  drawSpotifyCard(document.getElementById('spo'));
+}
+
+// ---------------------------------------------------------------- Spotify (compte du DJ, playlist de la soirée)
+async function spotifyCall(action, body = {}) {
+  const { data: { session } } = await sb.auth.getSession();
+  const r = await fetch('/.netlify/functions/spotify', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session?.access_token }, body: JSON.stringify({ action, ...body }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Spotify indisponible');
+  return j;
+}
+async function spotifyConnect() {
+  const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  try { sessionStorage.setItem('myevent.spotify', state); } catch (e) { /* stockage indisponible */ }
+  const { url } = await spotifyCall('url', { state });
+  location.href = url;
+}
+async function drawSpotifyCard(box) {
+  try {
+    const st = await spotifyCall('etat');
+    box.innerHTML = st.connected
+      ? `<span style="flex: 1">${ic('music', 18, 'var(--rouge)')} <b>Spotify connecté</b><br><span class="small">Compte ${esc(st.account)} · les titres acceptés vont dans la playlist de chaque soirée</span></span><button type="button" class="btn ghost sm" id="spoff">Déconnecter</button>`
+      : `<span style="flex: 1">${ic('music', 18, 'var(--rouge)')} <b>Spotify non connecté</b><br><span class="small">Connectez votre compte pour remplir automatiquement la playlist de chaque soirée</span></span><button type="button" class="btn sm" id="spon">Connecter</button>`;
+    const on = document.getElementById('spon'), off = document.getElementById('spoff');
+    if (on) on.onclick = () => spotifyConnect().catch(fail);
+    if (off) off.onclick = async () => { if (!confirm('Déconnecter Spotify ? Les titres acceptés ne seront plus ajoutés aux playlists.')) return; await spotifyCall('deconnecter').catch(fail); drawSpotifyCard(box); };
+  } catch (e) { box.innerHTML = `<span class="small">Spotify : ${esc(e.message)}</span>`; }
+}
+async function viewSpotifyReturn(query) {
+  const p = new URLSearchParams(query);
+  let saved = null;
+  try { saved = sessionStorage.getItem('myevent.spotify'); sessionStorage.removeItem('myevent.spotify'); } catch (e) { /* stockage indisponible */ }
+  render(`${top('Spotify', '/dj')}<main class="main"><p class="muted">Connexion à Spotify…</p></main>`);
+  if (p.get('error')) { toast('Connexion Spotify annulée', true); return go('/dj'); }
+  if (!p.get('code') || !saved || p.get('state') !== saved) { toast('Connexion Spotify non vérifiée : recommencez depuis l’espace DJ', true); return go('/dj'); }
+  try { const r = await spotifyCall('echange', { code: p.get('code') }); toast('Spotify connecté : ' + r.account); }
+  catch (e) { fail(e); }
+  go('/dj');
 }
 
 function viewDJNew() {
