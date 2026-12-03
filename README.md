@@ -14,6 +14,7 @@ Application web (installable sur iPhone) pour que les clients de BELANIM.FR pré
 
 ### Fait
 - **0.1** : connexion par e-mail + code, fiche client en 5 rubriques, verrouillage des champs, devis signé = matériel verrouillé, demandes de modification, échanges en direct, espace DJ, QR code invités unique par soirée, demandes des invités en direct, bouton « Ouvrir dans Spotify », modification des infos de l'événement et détachement d'un client.
+- **0.2** : un même compte client (même e-mail) peut avoir plusieurs événements : écran « Mes événements » pour changer d'événement ou en ajouter un avec un nouveau code d'accès.
 
 ### À faire (dans l'ordre)
 1. **Fin du test client** : déroulé, validation, devis signé, puis bilan.

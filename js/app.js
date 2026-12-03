@@ -5,7 +5,7 @@ import { SECTIONS, SECTION_BY_ID, STATUS, isFilled, sectionProgress } from './fi
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
-const S = { user: null, profile: null, event: null, channel: null };
+const S = { user: null, profile: null, event: null, events: [], channel: null };
 
 // ---------------------------------------------------------------- outils
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -66,15 +66,26 @@ function stopRealtime() { if (S.channel) { sb.removeChannel(S.channel); S.channe
 async function loadSession() {
   const { data: { session } } = await sb.auth.getSession();
   S.user = session?.user || null;
-  S.profile = null; S.event = null;
+  S.profile = null; S.event = null; S.events = [];
   if (!S.user) return;
   const { data: prof, error } = await sb.from('profiles').select('*').eq('id', S.user.id).maybeSingle();
   if (error) throw new Error('Profil illisible : ' + error.message);
   S.profile = prof;
   if (prof?.role !== 'dj') {
-    const { data: evs } = await sb.from('events').select('*').order('event_date', { ascending: true }).limit(1);
-    S.event = evs?.[0] || null;
+    const { data: evs } = await sb.from('events').select('*').order('event_date', { ascending: true });
+    S.events = evs || [];
+    let saved = null;
+    try { saved = localStorage.getItem(CUR_KEY); } catch (e) { /* stockage indisponible */ }
+    // Événement choisi précédemment, sinon le prochain à venir, sinon le plus récent
+    S.event = S.events.find(e => e.id === saved)
+      || S.events.find(e => daysLeft(e.event_date) >= 0)
+      || S.events[S.events.length - 1] || null;
   }
+}
+const CUR_KEY = 'myevent.current';
+function chooseEvent(id) {
+  S.event = S.events.find(e => e.id === id) || S.event;
+  try { localStorage.setItem(CUR_KEY, id); } catch (e) { /* stockage indisponible */ }
 }
 async function refreshEvent() {
   if (!S.event) return;
@@ -88,6 +99,7 @@ const routes = [
   [/^\/i\/([A-Za-z0-9]+)$/, viewGuest, 'public'],
   [/^\/login$/, viewLogin, 'public'],
   [/^\/code$/, viewCode, 'client0'],
+  [/^\/evenements$/, viewMyEvents, 'client'],
   [/^\/home$/, viewHome, 'client'],
   [/^\/fiche$/, viewFiche, 'client'],
   [/^\/s\/(\w+)$/, (id) => viewSection(S.event, id, false), 'client'],
@@ -172,9 +184,9 @@ function viewLogin() {
 async function logout() { await sb.auth.signOut(); await loadSession(); go('/login'); }
 
 function viewCode() {
-  if (S.event) return go('/home');
-  render(`${top('Mon événement')}<main class="main">
-    <p class="muted">Saisissez le code d’accès envoyé par BELANIM.FR pour retrouver votre événement.</p>
+  const adding = S.events.length > 0;
+  render(`${top(adding ? 'Ajouter un événement' : 'Mon événement', adding ? '/evenements' : '')}<main class="main">
+    <p class="muted">${adding ? 'Vous préparez un autre événement avec BELANIM.FR ? Saisissez son code d’accès : il s’ajoutera à votre compte.' : 'Saisissez le code d’accès envoyé par BELANIM.FR pour retrouver votre événement.'}</p>
     <form id="f" class="card" style="display: flex; flex-direction: column; gap: 14px">
       <div><label class="lbl" for="code">Code d’accès</label><input id="code" class="fld" required placeholder="ABCD-EFGH" autocapitalize="characters" style="text-transform: uppercase; letter-spacing: 2px"></div>
       <button class="btn" type="submit">Accéder à mon événement</button>
@@ -183,11 +195,28 @@ function viewCode() {
   </main>`);
   document.getElementById('f').onsubmit = async (e) => {
     e.preventDefault();
-    const { error } = await sb.rpc('claim_event', { p_code: document.getElementById('code').value });
+    const { data: newId, error } = await sb.rpc('claim_event', { p_code: document.getElementById('code').value });
     if (error) return toast('Code invalide ou déjà utilisé', true);
-    await loadSession(); toast('Bienvenue !'); go('/home');
+    await loadSession(); if (newId) chooseEvent(newId);
+    toast(adding ? 'Événement ajouté !' : 'Bienvenue !'); go('/home');
   };
   document.getElementById('lo').onclick = logout;
+}
+
+// ---------------------------------------------------------------- client : mes événements
+async function viewMyEvents() {
+  await loadSession();
+  const item = (e) => {
+    const d = daysLeft(e.event_date), cur = e.id === S.event?.id;
+    return `<li><button type="button" class="card row" data-ev="${e.id}" style="width: 100%; text-align: left; gap: 12px; cursor: pointer; color: inherit; font: inherit${cur ? '; border-color: var(--rouge)' : ''}">
+      <span style="flex: 1"><b>${esc(e.title)}</b><br><span class="small">${esc(e.event_type)} · ${fmtShort(e.event_date)}${e.venue ? ' · ' + esc(e.venue) : ''}</span></span>
+      ${cur ? `<span class="badge ok">${ic('check', 11)}Affiché</span>` : `<span class="small">${jLabel(d)}</span>`}</button></li>`;
+  };
+  render(`${top('Mes événements', '/home')}<main class="main">
+    <ul class="list">${S.events.map(item).join('')}</ul>
+    <a class="btn ghost" href="#/code">${ic('plus', 18)} Ajouter un événement</a>
+  </main>`);
+  $app.querySelectorAll('[data-ev]').forEach(b => b.onclick = () => { chooseEvent(b.dataset.ev); go('/home'); });
 }
 
 // ---------------------------------------------------------------- client : accueil
@@ -208,7 +237,8 @@ async function viewHome() {
   const d = daysLeft(ev.event_date);
   const todo = SECTIONS.filter(s => secs[s.id]?.status === 'a_remplir').map(s => s.title);
   const { count: unread } = await sb.from('messages').select('id', { count: 'exact', head: true }).eq('event_id', ev.id).eq('author_role', 'dj');
-  render(`<header class="top" style="justify-content: space-between"><div><div class="small">Bonjour</div><h1 class="t">${esc(ev.title)}</h1></div>
+  render(`<header class="top" style="justify-content: space-between"><div><div class="small">Bonjour</div><h1 class="t">${esc(ev.title)}</h1>
+      <a href="#/evenements" class="small" style="color: var(--or); text-decoration: none">${S.events.length > 1 ? `Mes événements (${S.events.length}) · changer ›` : 'Ajouter un autre événement ›'}</a></div>
       <button class="back" id="lo" aria-label="Se déconnecter">${ic('out')}</button></header>
     <main class="main">
       <section class="card hero"><div style="font-size: 13px; font-weight: 500">${esc(ev.event_type)} · ${fmtDate(ev.event_date)}</div>
