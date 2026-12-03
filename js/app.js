@@ -1,6 +1,6 @@
 // My Event by BELANIM.FR — application web (version 0.1)
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_KEY, STRIPE_PK } from './config.js';
 import { SECTIONS, SECTION_BY_ID, STATUS, isFilled, sectionProgress } from './fields.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
@@ -464,25 +464,37 @@ async function viewGuestsInfo(ev, dj) {
   document.getElementById('copy').onclick = () => navigator.clipboard.writeText(url).then(() => toast('Lien copié'));
   if (dj) {
     const load = async () => {
-      const { data } = await sb.from('song_requests').select('*').eq('event_id', ev.id).order('created_at', { ascending: false });
+      const { data: all } = await sb.from('song_requests').select('*').eq('event_id', ev.id).order('created_at', { ascending: false });
+      // Une demande payante n'apparaît qu'une fois la carte réservée. En attente : prioritaires, puis payées, puis le reste.
+      const rank = (r) => r.status !== 'en_attente' ? 3 : r.priority ? 0 : r.amount_cents ? 1 : 2;
+      const data = (all || []).filter(r => r.payment_status !== 'en_cours').sort((a, b) => rank(a) - rank(b));
+      const cashed = data.filter(r => r.payment_status === 'debite').reduce((t, r) => t + (r.amount_cents || 0), 0);
+      const payLabel = (r) => !r.amount_cents ? '' : ({ autorise: `💳 ${euros(r.amount_cents)} réservés`, debite: `💳 ${euros(r.amount_cents)} encaissés`, annule: `Réservation de ${euros(r.amount_cents)} annulée`, echec: `⚠️ Paiement de ${euros(r.amount_cents)} non encaissé` }[r.payment_status] || '');
       const lab = { en_attente: ['wait', 'En attente'], accepte: ['ok', 'Accepté'], refuse: ['todo', 'Refusé'], joue: ['ok', 'Joué'] };
       const addToPlaylist = async (id) => {
         try { const r = await spotifyCall('ajouter', { request_id: id }); ev.spotify_playlist_id = r.playlist_id; toast(r.created ? 'Playlist de la soirée créée, titre ajouté' : 'Titre ajouté à la playlist'); }
         catch (e) { toast(e.message, true); }
       };
-      document.getElementById('reqs').innerHTML = `${ev.spotify_playlist_id ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://open.spotify.com/playlist/${esc(ev.spotify_playlist_id)}">${ic('music', 18)} Ouvrir la playlist de la soirée</a>` : ''}<h2 class="t">Demandes reçues (${data.length})</h2><ul class="list">${data.map(r => `<li class="card" style="display: flex; flex-direction: column; gap: 8px"><span class="row" style="gap: 10px">${trackLine({ title: r.title, artist: r.artist, cover: r.cover_url })}<span class="badge ${lab[r.status][0]}">${lab[r.status][1]}</span></span><span class="small">${r.guest_name ? 'Par ' + esc(r.guest_name) + ' · ' : ''}${fmtDT(r.created_at)}${r.in_playlist ? ' · <span style="color: var(--or)">✓ dans la playlist</span>' : ''}</span>
+      document.getElementById('reqs').innerHTML = `${ev.spotify_playlist_id ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://open.spotify.com/playlist/${esc(ev.spotify_playlist_id)}">${ic('music', 18)} Ouvrir la playlist de la soirée</a>` : ''}<h2 class="t">Demandes reçues (${data.length})</h2>${cashed ? `<p class="muted">Encaissé ce soir : <b style="color: #fff">${euros(cashed)}</b></p>` : ''}<ul class="list">${data.map(r => `<li class="card" style="display: flex; flex-direction: column; gap: 8px${r.priority && r.status === 'en_attente' ? '; border-color: var(--or)' : ''}">${r.priority ? `<span class="badge wait" style="align-self: flex-start">Prioritaire</span>` : ''}<span class="row" style="gap: 10px">${trackLine({ title: r.title, artist: r.artist, cover: r.cover_url })}<span class="badge ${lab[r.status][0]}">${lab[r.status][1]}</span></span><span class="small">${r.guest_name ? 'Par ' + esc(r.guest_name) + ' · ' : ''}${fmtDT(r.created_at)}${r.in_playlist ? ' · <span style="color: var(--or)">✓ dans la playlist</span>' : ''}${payLabel(r) ? `<br><span style="color: #fff">${payLabel(r)}</span>` : ''}</span>
         ${r.status === 'accepte' && r.spotify_track_id && !r.in_playlist ? `<button class="btn sm" data-pl="${r.id}" style="width: 100%">${ic('plus', 16)} Ajouter à la playlist de la soirée</button>` : ''}
         <span class="row"><button class="btn sm" data-st="accepte" data-id="${r.id}">Accepter</button><button class="btn sm ghost" data-st="refuse" data-id="${r.id}">Refuser</button><button class="btn sm ghost" data-st="joue" data-id="${r.id}">Joué</button></span><a class="btn sm ghost" style="width: 100%" target="_blank" rel="noopener" href="${r.spotify_track_id ? `https://open.spotify.com/track/${esc(r.spotify_track_id)}` : `https://open.spotify.com/search/${encodeURIComponent((r.title + ' ' + (r.artist || '')).trim())}`}">${ic('music', 16)} ${r.spotify_track_id ? 'Ouvrir le titre dans Spotify' : 'Chercher dans Spotify'}</a></li>`).join('')}</ul>`;
       document.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => {
-        await sb.from('song_requests').update({ status: b.dataset.st }).eq('id', b.dataset.id);
         const r = data.find(x => x.id === b.dataset.id);
+        const reserved = r?.payment_status === 'autorise';
+        b.disabled = true;
+        try {
+          // Demande payée : accepter = encaisser, refuser = annuler la réservation
+          if (reserved && b.dataset.st === 'accepte') { await payDJ('encaisser', r.id); toast(`${euros(r.amount_cents)} encaissés`); }
+          else if (reserved && b.dataset.st === 'refuse') { await payDJ('annuler', r.id); toast('Refusé : la carte de l’invité n’est pas débitée'); }
+          else await sb.from('song_requests').update({ status: b.dataset.st }).eq('id', b.dataset.id);
+        } catch (e) { toast(e.message, true); b.disabled = false; return load(); }
         if (b.dataset.st === 'accepte' && r?.spotify_track_id && !r.in_playlist) await addToPlaylist(r.id);
         load();
       });
       document.querySelectorAll('[data-pl]').forEach(b => b.onclick = async () => { b.disabled = true; await addToPlaylist(b.dataset.pl); load(); });
     };
     await load();
-    S.channel = sb.channel('req-' + ev.id).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'song_requests', filter: `event_id=eq.${ev.id}` }, () => load()).subscribe();
+    S.channel = sb.channel('req-' + ev.id).on('postgres_changes', { event: '*', schema: 'public', table: 'song_requests', filter: `event_id=eq.${ev.id}` }, () => load()).subscribe();
   }
 }
 
@@ -521,7 +533,31 @@ function trackSearch(box, onPick, placeholder = 'Titre, artiste ou lien Spotify'
 }
 
 // Page publique des invités (sans compte)
-function viewGuest(code) {
+const euros = (c) => (c / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
+let stripeLib = null;
+async function loadStripe() {
+  if (stripeLib) return stripeLib;
+  if (!STRIPE_PK) throw new Error('Paiement pas encore configuré');
+  if (!window.Stripe) await new Promise((ok, ko) => { const sc = document.createElement('script'); sc.src = 'https://js.stripe.com/v3/'; sc.onload = ok; sc.onerror = () => ko(new Error('Paiement indisponible : vérifiez votre connexion')); document.head.appendChild(sc); });
+  stripeLib = window.Stripe(STRIPE_PK, { locale: 'fr' });
+  return stripeLib;
+}
+async function payCall(action, body) {
+  const r = await fetch('/.netlify/functions/paiement', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...body }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Paiement indisponible');
+  return j;
+}
+
+async function viewGuest(code) {
+  const { data: infoRows } = await sb.rpc('guest_event_info', { p_guest_code: code });
+  const info = infoRows?.[0] || null;
+  const paid = !!info?.payments_enabled;
+  // Retour d'un moyen de paiement qui a ouvert une autre page
+  let pending = null;
+  try { pending = sessionStorage.getItem('myevent.pay'); sessionStorage.removeItem('myevent.pay'); } catch (e) { /* stockage indisponible */ }
+  if (pending) payCall('confirmer', { request_id: pending }).then(r => toast(r.ok ? 'Demande envoyée au DJ, merci !' : 'Le paiement n’a pas abouti', !r.ok)).catch(e => toast(e.message, true));
+
   render(`<main class="main" style="padding-top: 40px">
     <div style="text-align: center">${wordmark()}<div class="t" style="font-size: 34px; font-weight: 700; margin-top: 10px">Une envie de titre ?</div>
     <p class="muted">Proposez une chanson au DJ. Il fera de son mieux pour la placer au bon moment !</p></div>
@@ -533,11 +569,17 @@ function viewGuest(code) {
       </div>
       <button type="button" class="small" id="tgl" style="background: none; border: 0; color: var(--or); text-decoration: underline; cursor: pointer; align-self: flex-start; padding: 0">Je ne trouve pas mon titre : le saisir à la main</button>
       <div><label class="lbl" for="pr">Votre prénom (facultatif)</label><input id="pr" class="fld" maxlength="60"></div>
-      <button class="btn" id="send">Envoyer au DJ</button>
+      ${paid ? `<fieldset style="border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px"><legend class="lbl">Votre demande</legend>
+        <label class="card switch" style="padding: 12px"><span><b>Demande simple</b><br><span class="small">Le DJ la place quand il peut</span></span><span class="row" style="gap: 8px"><b>${euros(info.price_simple_cents)}</b><input type="radio" name="prio" value="0" checked></span></label>
+        <label class="card switch" style="padding: 12px"><span><b>Demande prioritaire</b><br><span class="small">En tête de liste chez le DJ</span></span><span class="row" style="gap: 8px"><b>${euros(info.price_priority_cents)}</b><input type="radio" name="prio" value="1"></span></label>
+      </fieldset>` : ''}
+      <button class="btn" id="send">${paid ? 'Continuer vers le paiement' : 'Envoyer au DJ'}</button>
+      ${paid ? `<p class="small" style="margin: 0">Votre carte est seulement <b>réservée</b> : vous n’êtes débité que si le DJ accepte votre titre. S’il le refuse, ou si la soirée se termine avant, la réservation est annulée et vous ne payez rien. Paiement sécurisé par Stripe. Vendeur : BELANIM.FR.</p>` : ''}
     </form>
+    <section id="pay" class="card" style="display: none; flex-direction: column; gap: 14px"></section>
     <p class="small" style="text-align: center">Les demandes ne sont actives que pendant la soirée.</p>
   </main>`);
-  const manual = document.getElementById('manual'), pickBox = document.getElementById('pick');
+  const manual = document.getElementById('manual'), pickBox = document.getElementById('pick'), form = document.getElementById('g'), pay = document.getElementById('pay');
   let chosen = null;
   const drawPick = () => {
     if (chosen) {
@@ -546,26 +588,58 @@ function viewGuest(code) {
     } else trackSearch(pickBox, (t) => { chosen = t; drawPick(); });
   };
   drawPick();
+  const reset = () => { chosen = null; drawPick(); document.getElementById('ti').value = ''; document.getElementById('ar').value = ''; pay.style.display = 'none'; pay.innerHTML = ''; form.style.display = 'flex'; };
   document.getElementById('tgl').onclick = (e) => {
     const on = manual.style.display === 'none';
     manual.style.display = on ? 'flex' : 'none';
     e.target.textContent = on ? 'Revenir à la recherche' : 'Je ne trouve pas mon titre : le saisir à la main';
     pickBox.parentElement.style.display = on ? 'none' : '';
   };
-  document.getElementById('g').onsubmit = async (e) => {
+  form.onsubmit = async (e) => {
     e.preventDefault();
     const isManual = manual.style.display !== 'none';
     const t = isManual ? { title: document.getElementById('ti').value.trim(), artist: document.getElementById('ar').value.trim() } : chosen;
     if (!t || !t.title) return toast(isManual ? 'Indiquez le titre' : 'Choisissez un titre dans la liste', true);
     const b = document.getElementById('send'); b.disabled = true;
-    const { error } = await sb.rpc('submit_song_request', {
-      p_guest_code: code, p_title: t.title, p_artist: t.artist || '', p_guest_name: document.getElementById('pr').value,
-      p_track_id: t.id || null, p_track_url: t.url || null, p_cover_url: t.cover || null, p_source: t.source || null,
-    });
-    b.disabled = false;
-    if (error) return toast(error.message, true);
-    toast('Demande envoyée, merci !');
-    chosen = null; drawPick(); document.getElementById('ti').value = ''; document.getElementById('ar').value = '';
+    const guest_name = document.getElementById('pr').value;
+    if (!paid) {
+      const { error } = await sb.rpc('submit_song_request', {
+        p_guest_code: code, p_title: t.title, p_artist: t.artist || '', p_guest_name: guest_name,
+        p_track_id: t.id || null, p_track_url: t.url || null, p_cover_url: t.cover || null, p_source: t.source || null,
+      });
+      b.disabled = false;
+      if (error) return toast(error.message, true);
+      toast('Demande envoyée, merci !'); return reset();
+    }
+    // Demande payante : réservation de la carte
+    try {
+      const priority = form.querySelector('input[name="prio"]:checked')?.value === '1';
+      const [stripe, created] = await Promise.all([loadStripe(), payCall('creer', {
+        guest_code: code, title: t.title, artist: t.artist || '', guest_name, priority,
+        track_id: t.id || null, track_url: t.url || null, cover_url: t.cover || null, source: t.source || null,
+      })]);
+      form.style.display = 'none'; pay.style.display = 'flex';
+      pay.innerHTML = `<div class="card row" style="gap: 10px; padding: 8px">${trackLine({ title: t.title, artist: t.artist, cover: t.cover })}</div>
+        <div class="row" style="justify-content: space-between"><b>${priority ? 'Demande prioritaire' : 'Demande simple'}</b><b>${euros(created.amount_cents)}</b></div>
+        <div id="pe" style="min-height: 120px"></div>
+        <button class="btn" id="payb">Réserver ${euros(created.amount_cents)} et envoyer</button>
+        <button class="btn ghost" id="payx" type="button">Annuler</button>
+        <p class="small" style="margin: 0">Débité seulement si le DJ accepte votre titre.</p>`;
+      const elements = stripe.elements({ clientSecret: created.client_secret, appearance: { theme: 'night', variables: { colorPrimary: '#e30d24', fontFamily: 'Inter, system-ui, sans-serif' } } });
+      elements.create('payment', { layout: 'tabs' }).mount('#pe');
+      document.getElementById('payx').onclick = reset;
+      document.getElementById('payb').onclick = async (ev2) => {
+        const pb = ev2.currentTarget; pb.disabled = true;
+        try { sessionStorage.setItem('myevent.pay', created.request_id); } catch (err) { /* stockage indisponible */ }
+        const { error, paymentIntent } = await stripe.confirmPayment({ elements, redirect: 'if_required', confirmParams: { return_url: `${SITE}/#/i/${code}` } });
+        try { sessionStorage.removeItem('myevent.pay'); } catch (err) { /* stockage indisponible */ }
+        if (error) { pb.disabled = false; return toast(error.message || 'Paiement refusé', true); }
+        const r = await payCall('confirmer', { request_id: created.request_id }).catch(err => ({ ok: false, err }));
+        if (!r.ok && paymentIntent?.status !== 'requires_capture') { pb.disabled = false; return toast(r.err?.message || 'Le paiement n’a pas abouti', true); }
+        toast('Demande envoyée au DJ, merci !'); reset();
+      };
+    } catch (err) { toast(err.message, true); }
+    finally { b.disabled = false; }
   };
 }
 
@@ -602,6 +676,13 @@ async function spotifyCall(action, body = {}) {
   const r = await fetch('/.netlify/functions/spotify', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session?.access_token }, body: JSON.stringify({ action, ...body }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || 'Spotify indisponible');
+  return j;
+}
+async function payDJ(action, request_id) {
+  const { data: { session } } = await sb.auth.getSession();
+  const r = await fetch('/.netlify/functions/paiement', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session?.access_token }, body: JSON.stringify({ action, request_id }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Paiement indisponible');
   return j;
 }
 async function spotifyConnect() {
@@ -692,6 +773,11 @@ async function viewDJEvent(id) {
       <div style="display: flex; flex-direction: column; gap: 12px"><div><label class="lbl" for="gf">Ouverture</label><input id="gf" class="fld" type="datetime-local" value="${local(ev.guests_open_from)}"></div><div><label class="lbl" for="gt">Fermeture</label><input id="gt" class="fld" type="datetime-local" value="${local(ev.guests_open_to)}"></div></div>
       <div><label class="lbl" for="gp">Règle</label><select id="gp" class="fld">${[['refus', 'Refus'], ['accord', 'Accord'], ['conditions', 'Accord sous conditions']].map(([v, l]) => `<option value="${v}"${ev.request_policy === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
       <div><label class="lbl" for="gc">Conditions</label><input id="gc" class="fld" value="${esc(ev.request_conditions)}"></div>
+      <label class="card switch" style="padding: 12px"><span><b>Demandes payantes</b><br><span class="small">La carte de l’invité est réservée, débitée seulement si vous acceptez le titre</span></span><input type="checkbox" id="gpay"${ev.payments_enabled !== false ? ' checked' : ''}></label>
+      <div class="grid2" id="gprices"${ev.payments_enabled === false ? ' style="display: none"' : ''}>
+        <div><label class="lbl" for="gps">Demande simple (€)</label><input id="gps" class="fld" type="number" min="0.5" step="0.5" inputmode="decimal" value="${((ev.price_simple_cents ?? 200) / 100)}"></div>
+        <div><label class="lbl" for="gpp">Prioritaire (€)</label><input id="gpp" class="fld" type="number" min="0.5" step="0.5" inputmode="decimal" value="${((ev.price_priority_cents ?? 500) / 100)}"></div>
+      </div>
       <button class="btn ghost">Enregistrer</button>
     </form>
   </main>`);
@@ -710,10 +796,15 @@ async function viewDJEvent(id) {
   document.getElementById('signed').onchange = (e) => upd({ quote_signed_at: e.target.checked ? new Date().toISOString() : null }, e.target.checked ? 'Devis signé : matériel verrouillé' : 'Signature retirée');
   document.getElementById('mlock').onchange = (e) => upd({ material_locked: e.target.checked }, e.target.checked ? 'Matériel verrouillé' : 'Matériel déverrouillé');
   document.querySelectorAll('[data-mat]').forEach(s => s.onchange = async () => { await sb.from('material_requests').update({ status: s.value }).eq('id', s.dataset.mat); toast('Statut mis à jour'); });
+  document.getElementById('gpay').onchange = (e) => { document.getElementById('gprices').style.display = e.target.checked ? '' : 'none'; };
   document.getElementById('gw').onsubmit = (e) => {
     e.preventDefault();
     const f = document.getElementById('gf').value, t = document.getElementById('gt').value;
-    upd({ guests_open_from: f ? new Date(f).toISOString() : null, guests_open_to: t ? new Date(t).toISOString() : null, request_policy: document.getElementById('gp').value, request_conditions: document.getElementById('gc').value.trim() || null }, 'Réglages invités enregistrés');
+    const cents = (id) => Math.round(parseFloat(document.getElementById(id).value.replace(',', '.')) * 100);
+    const payOn = document.getElementById('gpay').checked, ps = cents('gps'), pp = cents('gpp');
+    if (payOn && (!(ps >= 50) || !(pp >= 50))) return toast('Prix minimum : 0,50 €', true);
+    upd({ guests_open_from: f ? new Date(f).toISOString() : null, guests_open_to: t ? new Date(t).toISOString() : null, request_policy: document.getElementById('gp').value, request_conditions: document.getElementById('gc').value.trim() || null,
+      ...('payments_enabled' in ev ? { payments_enabled: payOn, ...(payOn ? { price_simple_cents: ps, price_priority_cents: pp } : {}) } : {}) }, 'Réglages invités enregistrés');
   };
 }
 

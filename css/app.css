@@ -90,3 +90,8 @@ input.fld[type=time], input.fld[type=date], input.fld[type=datetime-local] { min
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 select.fld { appearance: none; }
 @media (min-width: 700px) { .app { border-left: 1px solid var(--bord); border-right: 1px solid var(--bord); } }
+/* Choix de la formule (demande simple / prioritaire) */
+.switch input[type=radio] { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--bord-2); background: transparent; }
+.switch input[type=radio]::after { display: none; }
+.switch input[type=radio]:checked { border: 7px solid var(--rouge); background: #fff; }
+.switch:has(input[type=radio]:checked) { border-color: var(--rouge); }
