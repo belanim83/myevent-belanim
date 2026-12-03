@@ -60,9 +60,9 @@ textarea.fld { resize: vertical; min-height: 80px; }
 .item-row { display: flex; gap: 8px; align-items: center; }
 .item-row .fld { flex: 1; }
 .icon-btn { flex: none; width: 40px; height: 40px; border-radius: 8px; border: 1px solid var(--bord-2); background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center; }
-.moment { display: grid; grid-template-columns: minmax(130px, 150px) minmax(0, 1fr); gap: 8px; }
+.moment { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 8px; }
 input.fld[type=time], input.fld[type=date], input.fld[type=datetime-local] { min-width: 0; font-variant-numeric: tabular-nums; }
-@media (max-width: 360px) { .moment { grid-template-columns: 1fr; } }
+@media (max-width: 300px) { .moment { grid-template-columns: 1fr; } }
 .moment .full { grid-column: 1 / -1; }
 .msgs { display: flex; flex-direction: column; gap: 12px; }
 .msg { max-width: 84%; }
