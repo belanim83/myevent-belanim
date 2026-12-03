@@ -6,8 +6,8 @@
 
 -- Réglages de paiement par soirée (activés par défaut)
 alter table public.events add column if not exists payments_enabled boolean not null default true;
-alter table public.events add column if not exists price_simple_cents int not null default 200 check (price_simple_cents >= 50);
-alter table public.events add column if not exists price_priority_cents int not null default 500 check (price_priority_cents >= 50);
+alter table public.events add column if not exists price_simple_cents int not null default 50 check (price_simple_cents >= 50);
+alter table public.events add column if not exists price_priority_cents int not null default 1000 check (price_priority_cents >= 50);
 
 -- Paiement de chaque demande
 alter table public.song_requests add column if not exists priority boolean not null default false;
