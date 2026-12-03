@@ -775,7 +775,7 @@ async function viewDJEvent(id) {
       <div><label class="lbl" for="gc">Conditions</label><input id="gc" class="fld" value="${esc(ev.request_conditions)}"></div>
       <label class="card switch" style="padding: 12px"><span><b>Demandes payantes</b><br><span class="small">La carte de l’invité est réservée, débitée seulement si vous acceptez le titre</span></span><input type="checkbox" id="gpay"${ev.payments_enabled !== false ? ' checked' : ''}></label>
       <div class="grid2" id="gprices"${ev.payments_enabled === false ? ' style="display: none"' : ''}>
-        <div><label class="lbl" for="gps">Demande simple (€)</label><input id="gps" class="fld" type="number" min="0.5" step="0.5" inputmode="decimal" value="${((ev.price_simple_cents ?? 50) / 100)}"></div>
+        <div><label class="lbl" for="gps">Demande simple (€)</label><input id="gps" class="fld" type="number" min="0.5" step="0.5" inputmode="decimal" value="${((ev.price_simple_cents ?? 100) / 100)}"></div>
         <div><label class="lbl" for="gpp">Prioritaire (€)</label><input id="gpp" class="fld" type="number" min="0.5" step="0.5" inputmode="decimal" value="${((ev.price_priority_cents ?? 1000) / 100)}"></div>
       </div>
       <button class="btn ghost">Enregistrer</button>
