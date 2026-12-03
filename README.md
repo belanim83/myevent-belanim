@@ -7,7 +7,8 @@ Application web (installable sur iPhone) pour que les clients de BELANIM.FR pré
 
 ## Technique
 - Site statique (HTML / CSS / JavaScript), hébergé sur Netlify, aucune étape de compilation.
-- Base de données, comptes et temps réel : Supabase (`supabase/01_schema.sql`).
+- Base de données, comptes et temps réel : Supabase (`supabase/01_schema.sql`, puis `04_spotify.sql`).
+- Recherche de titres : fonction Netlify `netlify/functions/recherche.mjs` (Spotify si `SPOTIFY_CLIENT_ID` et `SPOTIFY_CLIENT_SECRET` sont réglés dans Netlify, sinon Deezer en secours).
 - `js/config.js` ne contient que des clés publiques. Ne jamais y mettre la clé `service_role`.
 
 ## Feuille de route

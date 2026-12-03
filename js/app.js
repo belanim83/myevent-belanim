@@ -282,7 +282,7 @@ function fieldHTML(f, v, ro, dj, locked) {
     case 'songs': {
       const list = Array.isArray(v) ? v : [];
       inner = `<div class="lbl">${f.label}</div><ul class="list" data-songs="${f.key}">${list.map((s, i) => `<li class="item-row"><label class="sr" for="${id}_${i}">Titre ${i + 1}</label><input id="${id}_${i}" class="fld" value="${esc(s)}" placeholder="Titre – Artiste" data-song="${f.key}"${dis}>${ro ? '' : `<button type="button" class="icon-btn" data-del-song="${f.key}" data-i="${i}" aria-label="Supprimer">${ic('x', 18)}</button>`}</li>`).join('')}</ul>
-        ${ro || (f.max && list.length >= f.max) ? '' : `<button type="button" class="btn ghost sm" data-add-song="${f.key}" style="margin-top: 8px">${ic('plus', 16)} Ajouter un titre</button>`}`;
+        ${ro || (f.max && list.length >= f.max) ? '' : `<div data-search-song="${f.key}" style="margin-top: 8px"></div><button type="button" class="small" data-add-song="${f.key}" style="background: none; border: 0; color: var(--or); text-decoration: underline; cursor: pointer; padding: 0; margin-top: 6px">Pas trouvé ? Saisir le titre à la main</button>`}`;
       break;
     }
     case 'timeline': {
@@ -345,6 +345,7 @@ async function viewSection(ev, sectionId, dj) {
     const form = document.getElementById('form');
     const sync = () => collect(form, def, draft);
     form.querySelectorAll('[data-add-song]').forEach(b => b.onclick = () => { sync(); (draft[b.dataset.addSong] ||= []).push(''); draw(); });
+    form.querySelectorAll('[data-search-song]').forEach(box => trackSearch(box, (t) => { sync(); (draft[box.dataset.searchSong] ||= []).push(t.artist ? `${t.title} – ${t.artist}` : t.title); draw(); }, 'Rechercher un titre ou un artiste'));
     form.querySelectorAll('[data-del-song]').forEach(b => b.onclick = () => { sync(); draft[b.dataset.delSong].splice(+b.dataset.i, 1); draw(); });
     form.querySelectorAll('[data-add-m]').forEach(b => b.onclick = () => { sync(); (draft.moments ||= []).push({ heure: '', moment: '', musique: '' }); draw(); });
     form.querySelectorAll('[data-del-m]').forEach(b => b.onclick = () => { sync(); draft.moments.splice(+b.dataset.delM, 1); draw(); });
@@ -464,13 +465,47 @@ async function viewGuestsInfo(ev, dj) {
     const load = async () => {
       const { data } = await sb.from('song_requests').select('*').eq('event_id', ev.id).order('created_at', { ascending: false });
       const lab = { en_attente: ['wait', 'En attente'], accepte: ['ok', 'Accepté'], refuse: ['todo', 'Refusé'], joue: ['ok', 'Joué'] };
-      document.getElementById('reqs').innerHTML = `<h2 class="t">Demandes reçues (${data.length})</h2><ul class="list">${data.map(r => `<li class="card" style="display: flex; flex-direction: column; gap: 8px"><span class="row" style="justify-content: space-between"><b>${esc(r.title)}${r.artist ? ' – ' + esc(r.artist) : ''}</b><span class="badge ${lab[r.status][0]}">${lab[r.status][1]}</span></span><span class="small">${r.guest_name ? 'Par ' + esc(r.guest_name) + ' · ' : ''}${fmtDT(r.created_at)}</span>
-        <span class="row"><button class="btn sm" data-st="accepte" data-id="${r.id}">Accepter</button><button class="btn sm ghost" data-st="refuse" data-id="${r.id}">Refuser</button><button class="btn sm ghost" data-st="joue" data-id="${r.id}">Joué</button></span><a class="btn sm ghost" style="width: 100%" target="_blank" rel="noopener" href="https://open.spotify.com/search/${encodeURIComponent((r.title + ' ' + (r.artist || '')).trim())}">${ic('music', 16)} Ouvrir dans Spotify</a></li>`).join('')}</ul>`;
+      document.getElementById('reqs').innerHTML = `<h2 class="t">Demandes reçues (${data.length})</h2><ul class="list">${data.map(r => `<li class="card" style="display: flex; flex-direction: column; gap: 8px"><span class="row" style="gap: 10px">${trackLine({ title: r.title, artist: r.artist, cover: r.cover_url })}<span class="badge ${lab[r.status][0]}">${lab[r.status][1]}</span></span><span class="small">${r.guest_name ? 'Par ' + esc(r.guest_name) + ' · ' : ''}${fmtDT(r.created_at)}</span>
+        <span class="row"><button class="btn sm" data-st="accepte" data-id="${r.id}">Accepter</button><button class="btn sm ghost" data-st="refuse" data-id="${r.id}">Refuser</button><button class="btn sm ghost" data-st="joue" data-id="${r.id}">Joué</button></span><a class="btn sm ghost" style="width: 100%" target="_blank" rel="noopener" href="${r.spotify_track_id ? `https://open.spotify.com/track/${esc(r.spotify_track_id)}` : `https://open.spotify.com/search/${encodeURIComponent((r.title + ' ' + (r.artist || '')).trim())}`}">${ic('music', 16)} ${r.spotify_track_id ? 'Ouvrir le titre dans Spotify' : 'Chercher dans Spotify'}</a></li>`).join('')}</ul>`;
       document.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => { await sb.from('song_requests').update({ status: b.dataset.st }).eq('id', b.dataset.id); load(); });
     };
     await load();
     S.channel = sb.channel('req-' + ev.id).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'song_requests', filter: `event_id=eq.${ev.id}` }, () => load()).subscribe();
   }
+}
+
+// ---------------------------------------------------------------- recherche de titres (Spotify, secours Deezer)
+const trackLine = (t) => `${t.cover ? `<img src="${esc(t.cover)}" alt="" width="44" height="44" style="border-radius: 4px; flex: none; object-fit: cover">` : `<span style="width: 44px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; border: 1px solid var(--bord-2); border-radius: 4px">${ic('music', 18)}</span>`}
+  <span style="flex: 1; min-width: 0"><b style="display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${esc(t.title)}</b><span class="small" style="display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">${esc(t.artist)}</span></span>`;
+// Place un champ de recherche dans « box ». onPick(titre) est appelé au choix d'un résultat.
+function trackSearch(box, onPick, placeholder = 'Titre, artiste ou lien Spotify') {
+  const uid = 'ts' + Math.random().toString(36).slice(2, 8);
+  box.innerHTML = `<label class="sr" for="${uid}">Rechercher un titre</label><input id="${uid}" class="fld" type="search" autocomplete="off" placeholder="${placeholder}" maxlength="200">
+    <ul class="list" style="margin-top: 8px" aria-live="polite"></ul>`;
+  const inp = box.querySelector('input'), ul = box.querySelector('ul');
+  let timer, seq = 0, results = [];
+  const show = (html) => { ul.innerHTML = html; };
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+  inp.addEventListener('input', () => {
+    clearTimeout(timer);
+    const q = inp.value.trim();
+    if (q.length < 2) return show('');
+    timer = setTimeout(async () => {
+      const my = ++seq;
+      show('<li class="small">Recherche…</li>');
+      try {
+        const r = await fetch('/.netlify/functions/recherche?q=' + encodeURIComponent(q));
+        const j = await r.json();
+        if (my !== seq) return;
+        if (!r.ok) throw new Error(j.error);
+        results = j.results || [];
+        show(results.length ? results.map((t, i) => `<li><button type="button" class="card row" data-pick="${i}" style="width: 100%; gap: 10px; padding: 8px; text-align: left; cursor: pointer; color: inherit; font: inherit">${trackLine(t)}</button></li>`).join('')
+          : '<li class="small">Aucun résultat. Essayez avec le titre et l’artiste.</li>');
+        ul.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { const t = results[+b.dataset.pick]; inp.value = ''; show(''); onPick(t); });
+      } catch (e) { if (my === seq) show('<li class="small">Recherche indisponible pour le moment.</li>'); }
+    }, 350);
+  });
+  return inp;
 }
 
 // Page publique des invités (sans compte)
@@ -479,20 +514,46 @@ function viewGuest(code) {
     <div style="text-align: center">${wordmark()}<div class="t" style="font-size: 34px; font-weight: 700; margin-top: 10px">Une envie de titre ?</div>
     <p class="muted">Proposez une chanson au DJ. Il fera de son mieux pour la placer au bon moment !</p></div>
     <form id="g" class="card" style="display: flex; flex-direction: column; gap: 14px">
-      <div><label class="lbl" for="ti">Titre</label><input id="ti" class="fld" required maxlength="200"></div>
-      <div><label class="lbl" for="ar">Artiste</label><input id="ar" class="fld" maxlength="200"></div>
+      <div><div class="lbl">Votre titre</div><div id="pick"></div></div>
+      <div id="manual" style="display: none; flex-direction: column; gap: 14px">
+        <div><label class="lbl" for="ti">Titre</label><input id="ti" class="fld" maxlength="200"></div>
+        <div><label class="lbl" for="ar">Artiste</label><input id="ar" class="fld" maxlength="200"></div>
+      </div>
+      <button type="button" class="small" id="tgl" style="background: none; border: 0; color: var(--or); text-decoration: underline; cursor: pointer; align-self: flex-start; padding: 0">Je ne trouve pas mon titre : le saisir à la main</button>
       <div><label class="lbl" for="pr">Votre prénom (facultatif)</label><input id="pr" class="fld" maxlength="60"></div>
-      <button class="btn">Envoyer au DJ</button>
+      <button class="btn" id="send">Envoyer au DJ</button>
     </form>
     <p class="small" style="text-align: center">Les demandes ne sont actives que pendant la soirée.</p>
   </main>`);
+  const manual = document.getElementById('manual'), pickBox = document.getElementById('pick');
+  let chosen = null;
+  const drawPick = () => {
+    if (chosen) {
+      pickBox.innerHTML = `<div class="card row" style="gap: 10px; padding: 8px; border-color: var(--rouge)">${trackLine(chosen)}<button type="button" class="icon-btn" id="unpick" aria-label="Changer de titre">${ic('x', 18)}</button></div>`;
+      document.getElementById('unpick').onclick = () => { chosen = null; drawPick(); };
+    } else trackSearch(pickBox, (t) => { chosen = t; drawPick(); });
+  };
+  drawPick();
+  document.getElementById('tgl').onclick = (e) => {
+    const on = manual.style.display === 'none';
+    manual.style.display = on ? 'flex' : 'none';
+    e.target.textContent = on ? 'Revenir à la recherche' : 'Je ne trouve pas mon titre : le saisir à la main';
+    pickBox.parentElement.style.display = on ? 'none' : '';
+  };
   document.getElementById('g').onsubmit = async (e) => {
     e.preventDefault();
-    const b = e.target.querySelector('button'); b.disabled = true;
-    const { error } = await sb.rpc('submit_song_request', { p_guest_code: code, p_title: document.getElementById('ti').value, p_artist: document.getElementById('ar').value, p_guest_name: document.getElementById('pr').value });
+    const isManual = manual.style.display !== 'none';
+    const t = isManual ? { title: document.getElementById('ti').value.trim(), artist: document.getElementById('ar').value.trim() } : chosen;
+    if (!t || !t.title) return toast(isManual ? 'Indiquez le titre' : 'Choisissez un titre dans la liste', true);
+    const b = document.getElementById('send'); b.disabled = true;
+    const { error } = await sb.rpc('submit_song_request', {
+      p_guest_code: code, p_title: t.title, p_artist: t.artist || '', p_guest_name: document.getElementById('pr').value,
+      p_track_id: t.id || null, p_track_url: t.url || null, p_cover_url: t.cover || null, p_source: t.source || null,
+    });
     b.disabled = false;
     if (error) return toast(error.message, true);
-    toast('Demande envoyée, merci !'); e.target.reset();
+    toast('Demande envoyée, merci !');
+    chosen = null; drawPick(); document.getElementById('ti').value = ''; document.getElementById('ar').value = '';
   };
 }
 
