@@ -163,7 +163,10 @@ const actions = {
     let d = list.data?.[0];
     if (!d) d = await stripe('/payment_method_domains', { domain_name: host });
     else if (d.apple_pay?.status !== 'active') d = await stripe(`/payment_method_domains/${d.id}/validate`, {});
-    return { domain: d.domain_name, enabled: d.enabled, livemode: d.livemode, apple_pay: d.apple_pay, google_pay: d.google_pay };
+    const cfg = await stripe('/payment_method_configurations?is_default=true').catch(() => null);
+    const c = cfg?.data?.[0];
+    return { domain: d.domain_name, enabled: d.enabled, livemode: d.livemode, apple_pay: d.apple_pay, google_pay: d.google_pay,
+      config: c ? { apple_pay: c.apple_pay?.display_preference?.value, google_pay: c.google_pay?.display_preference?.value, card: c.card?.display_preference?.value } : null };
   },
   // ---- Devis : envoi au client par e-mail (DJ)
   async devis_envoyer(b, req) {
