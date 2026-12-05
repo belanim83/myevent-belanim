@@ -3,7 +3,7 @@
   --rouge: #df0f23; --rouge-clair: #ff4d5e; --noir: #000; --carte: #15110f; --bord: #2a2320; --bord-2: #3a302b;
   --texte: #fff; --doux: #b8aea6; --or: #ffcd78;
   --safe-b: env(safe-area-inset-bottom, 0px);
-  --badge: 50px; /* hauteur réservée au badge « Powered by Netlify » (offre gratuite) */
+  --badge: 70px; /* hauteur réservée au badge « Powered by Netlify » (cadre de 64 px en bas à droite, offre gratuite) */
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--noir); color: var(--texte); font: 15px/1.5 'Inter', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
