@@ -1178,7 +1178,7 @@ async function viewQuoteEditor(id, stepArg) {
           ${quoteLines(d).filter(l => l.option).map(l => `<label class="small row" style="gap: 8px"><input type="checkbox" data-po="${l.id}"${l.preselect ? ' checked' : ''}> Option retenue : ${esc(l.label)} (+ ${euro(l.amount)})</label>`).join('')}
           <label class="small row" style="gap: 8px"><input type="checkbox" id="ps_ph"> Autorisation photo cochée</label>
           <button class="btn ghost">Enregistrer la signature</button></form></details>` : ''}
-      ${q.status === 'signe' && dep !== 'paye' && dep !== 'virement' ? `<button class="btn ghost" id="depv">Acompte reçu par virement / chèque</button>` : ''}
+      ${q.status === 'signe' && dep !== 'paye' && dep !== 'virement' ? `<button class="btn ghost" id="depv">Acompte reçu (virement, chèque ou espèces)</button>` : ''}
       ${!locked ? `<button type="button" class="btn ghost" data-go="3">Modifier le devis</button>` : `<p class="small">Devis signé : il n’est plus modifiable. Pour un changement, faites un devis modifié.</p>`}
       <h2 class="t">Aperçu</h2>
       ${quoteDocument(q.status === 'signe' ? q : { ...q, data: d }, CGV)}
@@ -1264,10 +1264,15 @@ async function viewQuoteClient(token) {
         <b class="t" style="font-size: 20px">Dernière étape : l’acompte</b>
         <span>Sans acompte, <b>pas de soirée réservée</b> : la date reste disponible pour d’autres clients tant que l’acompte de <b>${euro(q.deposit_cents)}</b> (${d.deposit_pct ?? 30} %) n’est pas reçu.</span>
       </section>
-      <section class="card" id="depbox" style="display: flex; flex-direction: column; gap: 12px">
-        <button class="btn" id="depcb">Régler l’acompte par carte (${euro(q.deposit_cents)})</button>
-        <span class="small">Paiement sécurisé par Stripe. Débit immédiat, votre date est réservée dès le paiement.</span>
-        <details class="small"><summary style="cursor: pointer; color: var(--or)">Je préfère payer par virement</summary><p style="margin: 8px 0 0">IBAN : <b style="color: #fff">${DJ.iban}</b><br>Titulaire : ${DJ.ibanHolder} (${DJ.bank})<br>Référence à indiquer : <b style="color: #fff">${esc(q.number)}</b><br>Votre date sera réservée à réception du virement.</p></details>
+      <section class="card" id="depbox" style="display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; flex-direction: column; gap: 6px"><span class="row" style="justify-content: space-between"><b>1. Par virement</b><span class="badge ok">Recommandé · sans frais</span></span>
+          <span class="small">IBAN : <b style="color: #fff; user-select: all">${DJ.iban}</b><br>Titulaire : ${DJ.ibanHolder} (${DJ.bank})<br>Montant : <b style="color: #fff">${euro(q.deposit_cents)}</b> · Référence à indiquer : <b style="color: #fff">${esc(q.number)}</b><br>Votre date est réservée dès réception du virement.</span>
+          <button type="button" class="btn ghost sm" id="cpiban" style="width: 100%">Copier l’IBAN</button></div>
+        <div style="border-top: 1px solid var(--bord); padding-top: 14px; display: flex; flex-direction: column; gap: 6px"><b>2. Par carte ou Apple Pay</b>
+          <button class="btn ghost" id="depcb">Régler l’acompte en ligne (${euro(q.deposit_cents)})</button>
+          <span class="small">Paiement sécurisé par Stripe. Votre date est réservée immédiatement.</span></div>
+        <div style="border-top: 1px solid var(--bord); padding-top: 14px; display: flex; flex-direction: column; gap: 4px"><b>3. En espèces</b>
+          <span class="small">Le règlement en espèces est accepté, sur rendez-vous à convenir : contactez ${DJ.phone.replace(/ /g, ' ')} ou ${DJ.email}. Votre date est réservée à la remise de l’acompte.</span></div>
       </section>`) : '';
   const spaceBlock = signed && q.access_code ? `<section class="card" style="display: flex; flex-direction: column; gap: 8px"><b>Votre espace My Event</b><span class="small">Préparez votre événement avec votre DJ (déroulé, musique, échanges…). Connectez-vous avec votre e-mail puis saisissez ce code :</span><div class="code">${esc(q.access_code)}</div><a class="btn ghost" href="#/login">Ouvrir mon espace</a></section>` : '';
 
@@ -1303,6 +1308,8 @@ async function viewQuoteClient(token) {
       toast('Devis signé, merci ! Dernière étape : l’acompte.'); viewQuoteClient(token);
     };
   }
+  const cpi = document.getElementById('cpiban');
+  if (cpi) cpi.onclick = () => navigator.clipboard.writeText(DJ.iban.replace(/ /g, '')).then(() => toast('IBAN copié'));
   const cb = document.getElementById('depcb');
   if (cb) cb.onclick = async () => {
     cb.disabled = true;
