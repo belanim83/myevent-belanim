@@ -49,6 +49,7 @@ const ICONS = {
   send: '<path d="M4 12l16-8-6 16-3-7z"/>',
   out: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
   check: '<path d="M5 12l5 5L20 7"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
 };
 const ic = (n, s = 22, c = 'currentColor') => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 const badge = (st) => `<span class="badge ${STATUS[st].cls}">${st === 'valide' ? ic('check', 11) : ''}${STATUS[st].label}</span>`;
@@ -246,10 +247,14 @@ async function viewHome() {
   const d = daysLeft(ev.event_date);
   const todo = SECTIONS.filter(s => secs[s.id]?.status === 'a_remplir').map(s => s.title);
   const { count: unread } = await sb.from('messages').select('id', { count: 'exact', head: true }).eq('event_id', ev.id).eq('author_role', 'dj');
+  const news = await clientNews(ev, secs);
+  const newFor = (k) => news.filter(n => n.key === k).length;
+  const dot = (k) => newFor(k) ? '<span class="newdot">Nouveau</span>' : '';
   render(`<header class="top" style="justify-content: space-between"><div><div class="small">Bonjour</div><h1 class="t">${esc(ev.title)}</h1>
       <a href="#/evenements" class="small" style="color: var(--or); text-decoration: none">${S.events.length > 1 ? `Mes événements (${S.events.length}) · changer ›` : 'Ajouter un autre événement ›'}</a></div>
-      <button class="back" id="lo" aria-label="Se déconnecter">${ic('out')}</button></header>
+      <div class="row" style="gap: 2px"><button class="back notif" id="nt" aria-label="${news.length ? news.length + ' nouveauté' + (news.length > 1 ? 's' : '') + ' depuis votre dernière visite' : 'Aucune nouveauté'}">${ic('mail')}${news.length ? `<span class="notif-n">${news.length > 9 ? '9+' : news.length}</span>` : ''}</button><button class="back" id="lo" aria-label="Se déconnecter">${ic('out')}</button></div></header>
     <main class="main">
+      ${news.length ? `<button class="card notice" id="ntb" style="text-align: left; cursor: pointer; color: inherit; font: inherit; width: 100%">${ic('mail', 20, 'var(--rouge)')}<span><b>${news.length} nouveauté${news.length > 1 ? 's' : ''} depuis votre dernière visite</b><br><span class="small">${esc(news.slice(0, 2).map(n => n.text).join(' · '))}${news.length > 2 ? '…' : ''}</span></span></button>` : ''}
       <section class="card hero"><div style="font-size: 13px; font-weight: 500">${esc(ev.event_type)} · ${fmtDate(ev.event_date)}</div>
         <div class="row" style="align-items: baseline; margin-top: 4px"><span class="big">${jLabel(d)}</span>${d > 0 ? '<span>avant le grand jour</span>' : ''}</div>
         ${ev.venue ? `<div style="font-size: 13px; margin-top: 6px">${esc(ev.venue)}</div>` : ''}</section>
@@ -258,12 +263,15 @@ async function viewHome() {
         <p class="muted" style="font-size: 13px; margin-top: 12px">${todo.length ? `Reste à compléter : <strong style="color: var(--or)">${todo.join(', ')}</strong>.` : 'Toutes les rubriques ont été envoyées. Merci !'}</p></section>
       <h2 class="t">Préparer ma soirée</h2>
       <div class="grid2">
-        ${SECTIONS.map(s => `<a class="card tile" href="#/s/${s.id}">${ic(s.icon, 24, 'var(--rouge)')}<b>${s.title}</b>${s.id === 'animations' && ev.material_locked ? `<span class="badge ok">${ic('lock', 11)}Verrouillé</span>` : badge(secs[s.id]?.status || 'a_remplir')}</a>`).join('')}
+        ${SECTIONS.map(s => `<a class="card tile" href="#/s/${s.id}">${dot('s_' + s.id)}${ic(s.icon, 24, 'var(--rouge)')}<b>${s.title}</b>${s.id === 'animations' && ev.material_locked ? `<span class="badge ok">${ic('lock', 11)}Verrouillé</span>` : badge(secs[s.id]?.status || 'a_remplir')}</a>`).join('')}
         <a class="card tile" href="#/invites">${ic('qr', 24, 'var(--rouge)')}<b>Demandes des invités</b><span class="badge ok">QR code</span></a>
-        <a class="card tile" href="#/echanges">${ic('chat', 24, 'var(--rouge)')}<b>Échanges</b><span class="badge ok">${unread || 0} message${unread > 1 ? 's' : ''} du DJ</span></a>
+        <a class="card tile" href="#/echanges">${dot('msg')}${ic('chat', 24, 'var(--rouge)')}<b>Échanges</b><span class="badge ok">${unread || 0} message${unread > 1 ? 's' : ''} du DJ</span></a>
       </div>
     </main>${tabs('Accueil')}`);
   document.getElementById('lo').onclick = logout;
+  const openNews = () => showNews(ev, news);
+  document.getElementById('nt').onclick = openNews;
+  const ntb = document.getElementById('ntb'); if (ntb) ntb.onclick = openNews;
 }
 
 async function viewFiche() {
@@ -271,6 +279,64 @@ async function viewFiche() {
   render(`${top('Ma fiche', '/home')}<main class="main"><ul class="list">
     ${SECTIONS.map(s => { const p = sectionProgress(s.id, secs[s.id]?.data); return `<li><a class="card row" href="#/s/${s.id}" style="text-decoration: none; gap: 12px">${ic(s.icon, 24, 'var(--rouge)')}<span style="flex: 1"><b>${s.title}</b><br><span class="small">${p.filled}/${p.n} renseigné${p.filled > 1 ? 's' : ''}</span></span>${badge(secs[s.id]?.status || 'a_remplir')}</a></li>`; }).join('')}
   </ul></main>${tabs('Ma fiche')}`);
+}
+
+
+// ---------------------------------------------------------------- nouveautés côté client (depuis la dernière visite)
+// Mémorisé sur l'appareil : dernière date vue pour chaque zone (messages, rubriques, documents, devis)
+const seenKey = (id) => 'myevent.seen.' + id;
+function seenGet(id) { try { return JSON.parse(localStorage.getItem(seenKey(id)) || 'null'); } catch (e) { return null; } }
+function seenSet(id, patch) {
+  try {
+    const cur = seenGet(id) || {};
+    for (const [k, v] of Object.entries(patch)) if (v && (!cur[k] || v > cur[k])) cur[k] = v;
+    localStorage.setItem(seenKey(id), JSON.stringify(cur));
+  } catch (e) { /* stockage indisponible */ }
+}
+async function clientNews(ev, secs) {
+  const [{ data: msgs }, { data: docs }] = await Promise.all([
+    sb.from('messages').select('created_at, author_role, body').eq('event_id', ev.id).neq('author_role', 'client').order('created_at'),
+    sb.from('documents').select('created_at, title').eq('event_id', ev.id).order('created_at'),
+  ]);
+  const seen = seenGet(ev.id);
+  if (!seen || seen.msg === undefined) {
+    // première visite sur cet appareil : on part d'aujourd'hui
+    const base = { ...(seen || {}), msg: msgs?.at(-1)?.created_at || '0', docs: docs?.at(-1)?.created_at || '0', sign: ev.quote_signed_at || '0' };
+    for (const s of SECTIONS) base['s_' + s.id] ||= secs[s.id]?.updated_at || '0';
+    try { localStorage.setItem(seenKey(ev.id), JSON.stringify(base)); } catch (e) { /* stockage indisponible */ }
+    return [];
+  }
+  const news = [];
+  const newMsgs = (msgs || []).filter(m => m.created_at > (seen.msg || ''));
+  if (newMsgs.length) news.push({ key: 'msg', href: '#/echanges', icon: 'chat', at: newMsgs.at(-1).created_at,
+    text: newMsgs.length > 1 ? `${newMsgs.length} nouveaux messages de BELANIM.FR` : `Nouveau message : « ${newMsgs[0].body.slice(0, 60)}${newMsgs[0].body.length > 60 ? '…' : ''} »` });
+  for (const s of SECTIONS) {
+    const r = secs[s.id];
+    if (r?.updated_at && r.updated_at > (seen['s_' + s.id] || '')) {
+      const what = r.status === 'valide' ? 'validée par BELANIM.FR' : r.status === 'a_remplir' ? 'rouverte, vous pouvez la modifier' : 'mise à jour par BELANIM.FR';
+      news.push({ key: 's_' + s.id, href: '#/s/' + s.id, icon: s.icon, at: r.updated_at, text: `${s.title} : rubrique ${what}` });
+    }
+  }
+  const newDocs = (docs || []).filter(d => d.created_at > (seen.docs || ''));
+  if (newDocs.length) news.push({ key: 'docs', href: '#/documents', icon: 'doc', at: newDocs.at(-1).created_at, text: newDocs.length > 1 ? `${newDocs.length} nouveaux documents` : `Nouveau document : ${newDocs[0].title}` });
+  if (ev.quote_signed_at && ev.quote_signed_at > (seen.sign || '')) news.push({ key: 'sign', href: '#/s/animations', icon: 'lock', at: ev.quote_signed_at, text: 'Devis signé : votre matériel est réservé et verrouillé' });
+  return news.sort((a, b) => b.at.localeCompare(a.at));
+}
+function showNews(ev, news) {
+  const box = document.createElement('div');
+  box.className = 'modal';
+  box.innerHTML = `<div class="card modal-card" role="dialog" aria-modal="true" aria-labelledby="ntitle">
+    <b id="ntitle" class="t" style="font-size: 18px">Nouveautés</b>
+    ${news.length ? `<ul class="list">${news.map((n, i) => `<li><a class="card row" href="${n.href}" data-n="${i}" style="gap: 10px; text-decoration: none; padding: 10px 12px">${ic(n.icon, 20, 'var(--rouge)')}<span style="flex: 1; font-size: 14px">${esc(n.text)}<br><span class="small">${fmtDT(n.at)}</span></span></a></li>`).join('')}</ul>
+      <button class="btn ghost" id="nall">Tout marquer comme lu</button>` : '<p class="muted">Rien de nouveau depuis votre dernière visite.</p>'}
+    <button class="btn ghost" id="nclose">Fermer</button></div>`;
+  document.body.appendChild(box);
+  const close = () => box.remove();
+  box.querySelector('#nclose').onclick = close;
+  box.onclick = (e) => { if (e.target === box) close(); };
+  box.querySelectorAll('[data-n]').forEach(a => a.onclick = () => { const n = news[+a.dataset.n]; if (n.key === 'sign') seenSet(ev.id, { sign: n.at }); close(); });
+  const all = box.querySelector('#nall');
+  if (all) all.onclick = () => { const p = {}; for (const n of news) p[n.key] = n.at; seenSet(ev.id, p); close(); viewHome(); };
 }
 
 // ---------------------------------------------------------------- rubrique (client et DJ)
@@ -329,6 +395,7 @@ async function viewSection(ev, sectionId, dj) {
   if (!def || !ev) return go(homeFor());
   const { data: row, error } = await sb.from('event_sections').select('*').eq('event_id', ev.id).eq('section', sectionId).single();
   if (error) throw error;
+  if (!dj) seenSet(ev.id, { ['s_' + sectionId]: row.updated_at });
   let draft = structuredClone(row.data || {});
   let locks = new Set(row.locked_fields || []);
   const base = dj ? `/dj/e/${ev.id}` : '';
@@ -372,7 +439,7 @@ async function viewSection(ev, sectionId, dj) {
       if (status) patch.status = status;
       const { data, error } = await sb.from('event_sections').update(patch).eq('event_id', ev.id).eq('section', sectionId).select().single();
       if (error) { fail(error); return false; }
-      Object.assign(row, data); draft = structuredClone(data.data); locks = new Set(data.locked_fields);
+      Object.assign(row, data); if (!dj) seenSet(ev.id, { ['s_' + sectionId]: data.updated_at }); draft = structuredClone(data.data); locks = new Set(data.locked_fields);
       return true;
     };
     form.onsubmit = async (e) => { e.preventDefault(); if (await save()) { toast('Enregistré'); draw(); } };
@@ -417,6 +484,7 @@ async function viewMessages(ev, dj) {
       : `<div class="msg ${m.author_role === me ? 'me' : 'them'}"><div class="small" style="margin-bottom: 4px">${m.author_role === 'dj' ? 'BELANIM.FR' : (dj ? esc(ev.title) : 'Vous')} · ${fmtDT(m.created_at)}</div><div class="bubble">${esc(m.body)}</div></div>`).join('')
       : '<p class="muted" style="text-align: center">Aucun message pour le moment.</p>';
     if (list) { list.innerHTML = html; window.scrollTo(0, document.body.scrollHeight); }
+    if (!dj && msgs.length) seenSet(ev.id, { msg: msgs[msgs.length - 1].created_at });
   };
   render(`${top('Échanges', dj ? `/dj/e/${ev.id}` : '/home')}<main class="main">
     <p class="small" style="text-align: center">Chaque échange est daté et conservé : c’est la main courante de votre événement.</p>
@@ -438,6 +506,7 @@ async function viewMessages(ev, dj) {
 async function viewDocuments(ev, dj) {
   const { data: docs, error } = await sb.from('documents').select('*').eq('event_id', ev.id).order('created_at');
   if (error) throw error;
+  if (!dj && docs.length) seenSet(ev.id, { docs: docs.map(d => d.created_at).sort().pop() });
   const lab = { a_signer: ['todo', 'À signer'], signe: ['ok', 'Signé'], paye: ['ok', 'Payé'], a_venir: ['wait', 'À venir'], info: ['ok', 'Info'] };
   render(`${top('Documents', dj ? `/dj/e/${ev.id}` : '/home')}<main class="main">
     <p class="muted">Devis, contrat et factures de votre événement.</p>

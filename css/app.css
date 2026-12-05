@@ -181,3 +181,7 @@ select.fld { appearance: none; }
 .vote.on { background: var(--rouge); border-color: var(--rouge); }
 .vote.down.on { background: #3a302b; border-color: #8a7f78; }
 .vote[disabled] { opacity: .5; }
+.notif { position: relative; }
+.notif-n { position: absolute; top: 4px; right: 2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--rouge); color: #fff; font: 700 11px/18px 'Inter', sans-serif; text-align: center; box-shadow: 0 0 0 2px #000; }
+.tile { position: relative; }
+.newdot { position: absolute; top: 10px; right: 10px; background: var(--rouge); color: #fff; font: 700 10px/1 'Inter', sans-serif; padding: 4px 7px; border-radius: 99px; text-transform: uppercase; letter-spacing: .5px; }
