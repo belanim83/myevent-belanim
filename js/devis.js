@@ -13,16 +13,18 @@ export const CIVILITES = ['Madame', 'Monsieur', 'Madame et Monsieur', 'Société
 export const CATALOGUE = [
   { id: 'dj', label: 'Prestation DJ', pu: 75, qty: 8, on: true, mode: 'horaire', forfait: 600,
     text: 'Préparation (matérielle, musicale et séquentielle),\nDéplacement et Prestation de sonorisation\npour un public inférieur à {public} personnes le {date}\nde {debut} à {fin} ({heures} heures).\nPrésence en régie et animation(s) selon accord avec le client.' },
-  { id: 'sono', label: 'Sono soirée dansante', pu: 250, qty: 1, on: true,
-    text: 'Installation et sécurisation\nd’un système son professionnel avec régie DJ,\ndimensionné pour le lieu et un public inférieur à {public} personnes,\npour sonorisation de la soirée dansante.\n1 système amplifié 2.1 × 1300 W RMS\n\nInstallation en {lieu}' },
+  { id: 'sono', label: 'Matériel de sonorisation pour la soirée', pu: 250, qty: 1, on: true,
+    text: 'Matériel de sonorisation pour la soirée\nInstallation et sécurisation\nd’un système son professionnel avec régie DJ,\ndimensionné pour le lieu et un public inférieur à {public} personnes,\npour sonorisation de la soirée dansante.\n1 système amplifié 2.1 × 1300 W RMS\n\nInstallation en {lieu}' },
   { id: 'lumiere', label: 'Éclairage soirée dansante', pu: 250, qty: 1, on: true,
     text: 'Installation et sécurisation d’un système d’éclairage\npour soirée dansante.\nPublic inférieur à {public} personnes.\nPack lumière minimal inclus : 4 Lyres sur Totem / 1 « Machine à fumée »\n/ 2 Barres Led / 7 Éclairages déplaçables autonomes\n\nGestion de l’ambiance lumineuse, sans fil, pendant la prestation.' },
   { id: 'micro', label: 'Micro HF', pu: 50, qty: 1, on: true, offert: true,
     text: '1 Micro HF (sans fil) à disposition du client durant la soirée' },
-  { id: 'cocktail', label: 'Sono cocktail', pu: 150, qty: 1, on: false,
-    text: 'Installation et sécurisation\nd’un système son en colonne 1000 W RMS et 2 micros sans fil\ndimensionné pour sonoriser un cocktail pour {public} personnes.\nInstallation en extérieur' },
+  { id: 'appli', label: 'Application My Event', pu: 0, qty: 1, on: true, inclus: true,
+    text: 'Gestion en ligne de votre évènement par l’application « My Event by BELANIM.FR » :\npréparation de la soirée, déroulé, musique, échanges avec le DJ' },
+  { id: 'cocktail', label: 'Sonorisation cocktail (espace séparé)', pu: 150, qty: 1, on: false, option: true, preselect: true,
+    text: 'Sonorisation de type cocktail sur un espace séparé du lieu de réception :\ninstallation et sécurisation d’un système son en colonne 1000 W RMS et 2 micros sans fil,\ndimensionné pour un cocktail de {public} personnes.' },
   { id: 'etincelles', label: 'Étincelles froides', pu: 75, qty: 1, on: true, option: true, text: 'OPTION : 2 Machines / Fontaines à étincelles froides' },
-  { id: 'blindtest', label: 'Blind test', pu: 75, qty: 1, on: true, option: true, text: 'OPTION : Animation Blind Test Numérique Personnalisé' },
+  { id: 'blindtest', label: 'Blind test personnalisé', pu: 75, qty: 1, on: true, option: true, text: 'OPTION : Animation Blind Test numérique 100 % personnalisé : questions créées spécialement pour votre évènement (vos photos, anecdotes, musiques…), et non un blind test standard' },
   { id: 'fumee', label: 'Fumée lourde', pu: 250, qty: 1, on: true, option: true, text: 'OPTION : Machine à fumée « lourde »' },
 ];
 
@@ -42,7 +44,7 @@ export function newQuoteData(ev) {
   return {
     essentiel: { type: ev?.event_type || 'Mariage', date: ev?.event_date || '', lieu: ev?.venue || '', debut: '18:00', fin: '02:00', public: 120, interieur: 'intérieur', source: 'Contact personnel' },
     client: { civilite: 'Madame et Monsieur', noms: '', dest_civilite: 'Madame', dest_nom: '', tel: '', email: ev?.client_email || '', adresse: '', cp_ville: '', siret: '' },
-    lines: CATALOGUE.map(l => ({ id: l.id, label: l.label, pu: l.pu, qty: l.qty, on: l.on, offert: !!l.offert, option: !!l.option, mode: l.mode, forfait: l.forfait })),
+    lines: CATALOGUE.map(l => ({ id: l.id, label: l.label, pu: l.pu, qty: l.qty, on: l.on, offert: !!l.offert, option: !!l.option, preselect: !!l.preselect, inclus: !!l.inclus, mode: l.mode, forfait: l.forfait })),
     notes: NOTES.map(n => ({ id: n.id, on: n.on })),
     note_libre: '',
     deposit_pct: 30,
@@ -67,10 +69,13 @@ export function lineCalc(l, d) {
   }
   if (l.option && !qty) qty = 1;
   const amount = Math.round(pu * 100) * qty;
-  return { ...l, pu, qty, amount, text: fill(l.text ?? cat.text ?? l.label, d) };
+  if (l.inclus) pu = 0;
+  return { ...l, label: cat.label || l.label, pu, qty, amount: l.inclus ? 0 : amount, text: fill(l.text ?? cat.text ?? l.label, d) };
 }
 export function quoteLines(d) { return (d.lines || []).filter(l => l.on).map(l => lineCalc(l, d)); }
-export function quoteTotal(d, options = []) {
+// Options cochées d'office (« retirables ») : comptées tant que le client ne les retire pas
+export const defaultOptions = (d) => quoteLines(d).filter(l => l.option && l.preselect).map(l => l.id);
+export function quoteTotal(d, options = defaultOptions(d)) {
   return quoteLines(d).filter(l => !l.offert && (!l.option || options.includes(l.id))).reduce((s, l) => s + l.amount, 0);
 }
 // Avant enregistrement : prix et quantité effectifs (cpu, cqty) pour que le serveur calcule le même total
@@ -128,8 +133,9 @@ export function quoteDocument(q, CGV) {
   const created = (q.created_at ? new Date(q.created_at) : new Date()).toLocaleDateString('fr-FR');
   const lines = quoteLines(d), base = lines.filter(l => !l.option), opts = lines.filter(l => l.option);
   const total = quoteTotal(d);
-  const chosen = q.client_choices?.options || [];
   const signed = q.status === 'signe';
+  const chosen = signed ? (q.client_choices?.options || []) : defaultOptions(d);
+  const picked = (l) => chosen.includes(l.id);
   const salut = c.civilite === 'Madame' ? 'Madame' : c.civilite === 'Monsieur' ? 'Monsieur' : 'Madame, Monsieur';
   const notes = (d.notes || []).filter(n => n.on).map(n => NOTES.find(x => x.id === n.id)?.text).filter(Boolean);
   const box = (on) => `<span class="qbox">${on ? '✓' : ''}</span>`;
@@ -154,9 +160,10 @@ export function quoteDocument(q, CGV) {
     ${head}
     <table class="qlines">
       <thead><tr><th>Réf</th><th>LOT A – Forfait global</th><th>P.U.</th><th>Qté</th><th>Montant</th></tr></thead>
-      <tbody>${[...base, ...opts].map((l, i) => `<tr${l.option ? ' class="qopt"' : ''}><td>${i + 1}</td><td>${br(l.text)}</td><td>${euro(Math.round(l.pu * 100))}</td><td>${l.option ? (signed ? (chosen.includes(l.id) ? 1 : 0) : 'option') : String(l.qty).replace('.', ',')}</td><td>${l.offert ? 'Offert' : l.option ? (signed && chosen.includes(l.id) ? euro(l.amount) : '–') : euro(l.amount)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td colspan="4">MONTANT TTC LOT A${opts.length ? ' (hors options)' : ''}</td><td>${euro(total)}</td></tr></tfoot>
+      <tbody>${[...base, ...opts].map((l, i) => `<tr${l.option ? ' class="qopt"' : ''}><td>${i + 1}</td><td>${br(l.text)}</td><td>${l.inclus ? '' : euro(Math.round(l.pu * 100))}</td><td>${l.inclus ? '' : l.option ? (signed ? (picked(l) ? 1 : 0) : l.preselect ? '1 *' : 'option') : String(l.qty).replace('.', ',')}</td><td>${l.inclus ? 'Inclus' : l.offert ? 'Offert' : l.option ? (picked(l) ? euro(l.amount) : '–') : euro(l.amount)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="4">MONTANT TTC LOT A${opts.some(l => !l.preselect) ? ' (hors options)' : ''}</td><td>${euro(total)}</td></tr></tfoot>
     </table>
+    ${opts.some(l => l.preselect) ? '<p class="qsmall">* Inclus dans le montant, le client peut le retirer à la signature.</p>' : ''}
     <ul class="qnotes">${notes.map(t => `<li>${E(t)}</li>`).join('')}${d.note_libre ? `<li>${br(d.note_libre)}</li>` : ''}<li>TVA non applicable, art. 293 B du Code général des impôts.</li></ul>
     <div class="qfoot">Devis N° ${E(q.number)} · page 2/4</div>
   </section>
@@ -166,7 +173,7 @@ export function quoteDocument(q, CGV) {
     <img src="/icons/logo-devis.png" alt="" class="qlogo qmid">
     <table class="qprop"><thead><tr><th>Choix</th><th>Version</th><th>Montant</th></tr></thead><tbody>
       <tr><td>${box(true)}</td><td><b>Montant total TTC LOT A</b><br><small>(${amountWords(total)})</small></td><td><b>${euro(total)}</b></td></tr>
-      ${opts.map(l => `<tr><td>${box(signed && chosen.includes(l.id))}</td><td>Option : ${E(l.label)}</td><td>+ ${euro(l.amount)}</td></tr>`).join('')}
+      ${opts.map(l => `<tr><td>${box(picked(l))}</td><td>${l.preselect ? `${E(l.label)} <small>(inclus, peut être retiré)</small>` : `Option : ${E(l.label)}`}</td><td>${l.preselect ? '' : '+ '}${euro(l.amount)}</td></tr>`).join('')}
       ${signed && q.signed_total_cents != null ? `<tr><td></td><td><b>Total retenu</b><br><small>(${amountWords(q.signed_total_cents)})</small></td><td><b>${euro(q.signed_total_cents)}</b></td></tr>` : ''}
     </tbody></table>
     <p class="qcheck">${box(signed && q.client_choices?.photo)} J’autorise, en cochant cette case, les prises de vues numériques durant la soirée, par le DJ, à des fins de communication au nom de BELANIM.FR.</p>

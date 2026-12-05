@@ -2,7 +2,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, STRIPE_PK } from './config.js';
 import { SECTIONS, SECTION_BY_ID, STATUS, isFilled, sectionProgress } from './fields.js';
-import { DJ, EVENT_TYPES, SOURCES, CIVILITES, NOTES, CGV, newQuoteData, withComputed, quoteTotal, quoteLines, hoursBetween, euro, frDate, objet, quoteName, quoteDocument } from './devis.js';
+import { DJ, CATALOGUE, EVENT_TYPES, SOURCES, CIVILITES, NOTES, CGV, newQuoteData, withComputed, quoteTotal, quoteLines, hoursBetween, euro, frDate, objet, quoteName, quoteDocument } from './devis.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -954,8 +954,10 @@ async function viewQuoteEditor(id, stepArg) {
     if (step === 3) {
       for (const l of d.lines) {
         const g = (k) => document.querySelector(`[data-l="${l.id}"][data-k="${k}"]`);
-        l.on = g('on').checked; l.offert = g('offert')?.checked || false; l.option = g('option')?.checked || false;
-        l.pu = parseFloat(String(g('pu').value).replace(',', '.')) || 0;
+        l.on = g('on').checked; l.offert = g('offert')?.checked || false;
+        const kind = document.querySelector(`[data-l="${l.id}"][data-k="kind"]:checked`)?.value;
+        if (kind) { l.option = kind !== 'inclus'; l.preselect = kind === 'retirable'; }
+        if (g('pu')) l.pu = parseFloat(String(g('pu').value).replace(',', '.')) || 0;
         if (g('qty')) l.qty = parseFloat(String(g('qty').value).replace(',', '.')) || 0;
         if (l.id === 'dj') { l.mode = document.querySelector('[data-l="dj"][data-k="mode"]:checked')?.value || 'horaire'; l.forfait = parseFloat(String(g('forfait').value).replace(',', '.')) || 0; }
       }
@@ -985,12 +987,13 @@ async function viewQuoteEditor(id, stepArg) {
         const k = (x) => `data-l="${l.id}" data-k="${x}"`;
         const isDj = l.id === 'dj';
         return `<li class="card qline">
-          <label class="switch" style="min-height: 0"><span><b>${esc(l.label)}</b>${l.option ? ' <span class="badge wait">option</span>' : ''}</span><input type="checkbox" ${k('on')}${l.on ? ' checked' : ''}></label>
+          <label class="switch" style="min-height: 0"><span><b>${esc(CATALOGUE.find(c => c.id === l.id)?.label || l.label)}</b>${l.inclus ? ' <span class="badge ok">inclus</span>' : l.option ? ` <span class="badge wait">${l.preselect ? 'retirable' : 'option'}</span>` : ''}</span><input type="checkbox" ${k('on')}${l.on ? ' checked' : ''}></label>
           ${isDj ? `<div class="chips"><label class="chip"><input type="radio" name="djm" ${k('mode')} value="horaire"${l.mode !== 'forfait' ? ' checked' : ''}>Forfait horaire</label><label class="chip"><input type="radio" name="djm" ${k('mode')} value="forfait"${l.mode === 'forfait' ? ' checked' : ''}>Forfait total</label></div>
             <div class="grid2"><div><label class="lbl">Tarif horaire (€/h)</label><input class="fld" ${k('pu')} inputmode="decimal" value="${l.pu}"></div><div><label class="lbl">Forfait total (€)</label><input class="fld" ${k('forfait')} inputmode="decimal" value="${l.forfait ?? ''}"></div></div>
             <span class="small">Heures calculées d’après les horaires : ${String(hoursBetween(d.essentiel.debut, d.essentiel.fin)).replace('.', ',')} h</span>`
-          : `<div class="grid2"><div><label class="lbl">Prix unitaire (€)</label><input class="fld" ${k('pu')} inputmode="decimal" value="${l.pu}"></div>${l.option ? '<div></div>' : `<div><label class="lbl">Quantité</label><input class="fld" ${k('qty')} inputmode="decimal" value="${l.qty}"></div>`}</div>`}
-          <div class="row" style="gap: 16px">${isDj ? '' : `<label class="small row" style="gap: 6px; cursor: pointer"><input type="checkbox" ${k('offert')}${l.offert ? ' checked' : ''}> Offert</label><label class="small row" style="gap: 6px; cursor: pointer"><input type="checkbox" ${k('option')}${l.option ? ' checked' : ''}> Proposer en option (au choix du client)</label>`}</div>
+          : l.inclus ? '<span class="small">Affiché « Inclus » sur le devis, sans montant.</span>' : `<div class="grid2"><div><label class="lbl">Prix unitaire (€)</label><input class="fld" ${k('pu')} inputmode="decimal" value="${l.pu}"></div>${l.option ? '<div></div>' : `<div><label class="lbl">Quantité</label><input class="fld" ${k('qty')} inputmode="decimal" value="${l.qty}"></div>`}</div>`}
+          ${isDj || l.inclus ? '' : `<div class="chips">${[['inclus', 'Inclus'], ['option', 'Option (le client coche)'], ['retirable', 'Inclus, retirable par le client']].map(([v, t]) => `<label class="chip" style="min-height: 34px; font-size: 12px"><input type="radio" name="kind_${l.id}" ${k('kind')} value="${v}"${(l.option ? (l.preselect ? 'retirable' : 'option') : 'inclus') === v ? ' checked' : ''}>${t}</label>`).join('')}</div>
+            <label class="small row" style="gap: 6px; cursor: pointer"><input type="checkbox" ${k('offert')}${l.offert ? ' checked' : ''}> Offert (valeur affichée, non facturée)</label>`}
         </li>`;
       };
       return `<form id="sf" style="display: flex; flex-direction: column; gap: 14px">
@@ -1000,7 +1003,7 @@ async function viewQuoteEditor(id, stepArg) {
         <ul class="list">${d.notes.map(n => { const t = NOTES.find(x => x.id === n.id); return t ? `<li><label class="card row" style="gap: 10px; align-items: flex-start; cursor: pointer; font-size: 13px"><input type="checkbox" data-n="${n.id}"${n.on ? ' checked' : ''}${t.fixed ? ' disabled' : ''} style="margin-top: 3px"><span>${esc(t.text)}</span></label></li>` : ''; }).join('')}</ul>
         <div><label class="lbl" for="q_nl">Observation libre (facultatif)</label><textarea id="q_nl" class="fld">${esc(d.note_libre)}</textarea></div>
         <div><label class="lbl" for="q_dp">Acompte à la signature (%)</label><input id="q_dp" class="fld" type="number" min="0" max="100" value="${d.deposit_pct}"></div>
-        <div class="card total-bar"><span>Total (hors options)</span><span id="q_tot">${euro(quoteTotal(d))}</span></div>
+        <div class="card total-bar"><span>Total</span><span id="q_tot">${euro(quoteTotal(d))}</span></div>
         <div class="grid2"><button type="button" class="btn ghost" data-go="2">Précédent</button><button class="btn">Aperçu et envoi</button></div></form>`;
     }
     // étape 4 : aperçu et envoi
@@ -1018,7 +1021,7 @@ async function viewQuoteEditor(id, stepArg) {
       ${q.status === 'envoye' ? `<details class="card"><summary style="cursor: pointer; font-weight: 600">Le client a signé le PDF ?</summary>
         <form id="pdfsign" style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px">
           <div><label class="lbl" for="ps_n">Signé par</label><input id="ps_n" class="fld" required value="${esc(d.client.dest_nom || d.client.noms)}"></div>
-          ${quoteLines(d).filter(l => l.option).map(l => `<label class="small row" style="gap: 8px"><input type="checkbox" data-po="${l.id}"> Option retenue : ${esc(l.label)} (+ ${euro(l.amount)})</label>`).join('')}
+          ${quoteLines(d).filter(l => l.option).map(l => `<label class="small row" style="gap: 8px"><input type="checkbox" data-po="${l.id}"${l.preselect ? ' checked' : ''}> Option retenue : ${esc(l.label)} (+ ${euro(l.amount)})</label>`).join('')}
           <label class="small row" style="gap: 8px"><input type="checkbox" id="ps_ph"> Autorisation photo cochée</label>
           <button class="btn ghost">Enregistrer la signature</button></form></details>` : ''}
       ${q.status === 'signe' && dep !== 'paye' && dep !== 'virement' ? `<button class="btn ghost" id="depv">Acompte reçu par virement / chèque</button>` : ''}
@@ -1120,7 +1123,7 @@ async function viewQuoteClient(token) {
     ${depositBlock}${spaceBlock}
     ${!signed && q.status === 'envoye' ? `<form id="sign" class="card" style="display: flex; flex-direction: column; gap: 12px">
       <b class="t" style="font-size: 18px">Signer en ligne</b>
-      ${opts.length ? `<div class="lbl" style="margin: 0">Options (facultatives)</div>${opts.map(l => `<label class="card switch" style="padding: 10px 12px"><span>${esc(l.label)}<br><span class="small">${esc(l.text.replace(/^OPTION : /, ''))}</span></span><span class="row" style="gap: 8px"><b style="white-space: nowrap">+ ${euro(l.amount)}</b><input type="checkbox" data-opt="${l.id}"></span></label>`).join('')}` : ''}
+      ${opts.length ? `<div class="lbl" style="margin: 0">Options</div>${opts.map(l => `<label class="card switch" style="padding: 10px 12px"><span>${esc(l.label)}${l.preselect ? ' <span class="badge ok">inclus</span>' : ''}<br><span class="small">${l.preselect ? 'Inclus dans votre devis : décochez si vous n’en avez pas besoin. ' : ''}${esc(l.text.replace(/^OPTION : /, ''))}</span></span><span class="row" style="gap: 8px"><b style="white-space: nowrap">${l.preselect ? '' : '+ '}${euro(l.amount)}</b><input type="checkbox" data-opt="${l.id}"${l.preselect ? ' checked' : ''}></span></label>`).join('')}` : ''}
       <div class="card total-bar"><span>Total</span><span id="stot">${euro(quoteTotal(d))}</span></div>
       <span class="small" id="sdep">Acompte à la signature (${d.deposit_pct ?? 30} %) : ${euro(Math.round(quoteTotal(d) * (d.deposit_pct ?? 30) / 100))}</span>
       <label class="small row" style="gap: 8px; align-items: flex-start; cursor: pointer"><input type="checkbox" id="sph" style="margin-top: 3px"> <span>J’autorise les prises de vues numériques durant la soirée, par le DJ, à des fins de communication au nom de BELANIM.FR.</span></label>
