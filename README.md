@@ -37,5 +37,5 @@ Application web (installable sur iPhone) pour que les clients de BELANIM.FR pré
    - Conditions de vente sur la page invités.
 4. **Documents** : dépôt des PDF par le DJ, signature du contrat par le client.
 5. **Adresse myevent.belanim.fr**, logo BELANIM.FR dans l'appli, chevalets QR imprimables.
-6. **Réveil automatique** hebdomadaire de la base Supabase (offre gratuite).
+6. ~~Réveil automatique de la base Supabase~~ : fait (fonction planifiée `reveil.mjs`, chaque jour).
 7. **Version App Store** (compte Apple Developer).
