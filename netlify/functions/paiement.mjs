@@ -239,5 +239,5 @@ export default async (req) => {
   const fn = actions[b.action];
   if (!fn) return json(400, { error: 'Action inconnue' });
   try { return json(200, await fn(b, req)); }
-  catch (e) { console.error(e); return json(e.status || 500, { error: e.status ? e.message : 'Erreur, réessayez', ...(process.env.CONTEXT !== 'production' ? { detail: String(e.message).replace(/sb_secret_\w+|sk_(test|live)_\w+/g, '***').slice(0, 300) } : {}) }); }
+  catch (e) { console.error(e); return json(e.status || 500, { error: e.status ? e.message : 'Erreur, réessayez', ...(process.env.CONTEXT && process.env.CONTEXT !== 'production' ? { detail: String(e.message).replace(/sb_secret_\w+|sk_(test|live)_\w+/g, '***').slice(0, 300) } : {}) }); }
 };

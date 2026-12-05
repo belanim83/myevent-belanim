@@ -1190,13 +1190,32 @@ async function viewQuoteClient(token) {
 
 
 // ---------------------------------------------------------------- archives et suppression
+// Fenêtre de confirmation intégrée à la page (les fenêtres du navigateur peuvent être bloquées, surtout sur iPhone)
+function confirmBox({ title, text, word, button }) {
+  return new Promise((resolve) => {
+    const box = document.createElement('div');
+    box.className = 'modal';
+    box.innerHTML = `<div class="card modal-card" role="dialog" aria-modal="true" aria-labelledby="mtitle">
+      <b id="mtitle" class="t" style="font-size: 18px">${esc(title)}</b>
+      <p class="muted" style="font-size: 14px">${text}</p>
+      ${word ? `<label class="lbl" for="mword">Pour confirmer, tapez <b style="color: #fff">${esc(word)}</b></label><input id="mword" class="fld" autocomplete="off" autocapitalize="characters">` : ''}
+      <div class="grid2"><button type="button" class="btn ghost" id="mno">Annuler</button><button type="button" class="btn" id="myes"${word ? ' disabled' : ''}>${esc(button)}</button></div></div>`;
+    document.body.appendChild(box);
+    const yes = box.querySelector('#myes'), inp = box.querySelector('#mword');
+    if (inp) { inp.oninput = () => { yes.disabled = inp.value.trim().toUpperCase() !== word; }; setTimeout(() => inp.focus(), 50); }
+    const close = (v) => { box.remove(); resolve(v); };
+    box.querySelector('#mno').onclick = () => close(false);
+    yes.onclick = () => close(true);
+    box.onclick = (e) => { if (e.target === box) close(false); };
+  });
+}
 async function deleteEvent(ev) {
-  const ans = prompt(`Supprimer définitivement « ${ev.title} » ?\n\nTout sera effacé : fiche du client, échanges, demandes des invités et devis. Cette action est irréversible.\n\nPour confirmer, tapez SUPPRIMER :`);
-  if (ans === null) return;
-  if (ans.trim().toUpperCase() !== 'SUPPRIMER') return toast('Suppression annulée : le mot saisi ne correspond pas', true);
+  const ok = await confirmBox({ title: 'Supprimer définitivement ?', word: 'SUPPRIMER', button: 'Supprimer',
+    text: `« ${esc(ev.title)} » et tout ce qui s’y rattache (fiche du client, échanges, demandes des invités, devis) seront effacés. Cette action est irréversible.` });
+  if (!ok) return false;
   const { error } = await sb.from('events').delete().eq('id', ev.id);
-  if (error) return fail(error);
-  toast('Événement supprimé'); go('/dj');
+  if (error) { await confirmBox({ title: 'Suppression impossible', text: esc(error.message), button: 'Compris' }); return false; }
+  toast('Événement supprimé'); go('/dj'); return true;
 }
 async function viewDJArchives() {
   const { data: evs, error } = await sb.from('events').select('*, quotes(number,status,deposit_status,created_at)').not('archived_at', 'is', null).order('event_date', { ascending: false });
@@ -1209,7 +1228,7 @@ async function viewDJArchives() {
       : '<div class="card"><p class="muted">Aucun événement archivé.</p></div>'}
   </main>`);
   document.querySelectorAll('[data-res]').forEach(b => b.onclick = async () => { const { error: e } = await sb.from('events').update({ archived_at: null }).eq('id', b.dataset.res); if (e) return fail(e); toast('Événement restauré'); viewDJArchives(); });
-  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => deleteEvent(evs.find(e => e.id === b.dataset.del)).then(() => location.hash === '#/dj' ? null : viewDJArchives()));
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => deleteEvent(evs.find(e => e.id === b.dataset.del)));
 }
 async function viewQuoteRegister() {
   const { data: qs, error } = await sb.from('quotes').select('id,number,status,deposit_status,total_cents,signed_total_cents,created_at,data,events(id,title,event_date,archived_at)').order('number', { ascending: false });
