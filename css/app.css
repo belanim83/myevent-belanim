@@ -80,7 +80,7 @@ input.fld[type=time], input.fld[type=date], input.fld[type=datetime-local] { min
 /* Barre du bas : reste collée en bas pendant le défilement, avec une bande noire en dessous pour le badge Netlify */
 .dock { position: sticky; bottom: 0; z-index: 5; background: #0a0807; border-top: 1px solid var(--bord); }
 .main:has(+ .dock) { padding-bottom: 24px; }
-.dock-foot { height: calc(var(--badge) + var(--safe-b)); padding: 0 16px var(--safe-b); display: flex; align-items: center; background: #000; border-top: 1px solid var(--bord); font: 500 11px 'Oswald', sans-serif; letter-spacing: 1px; text-transform: uppercase; color: #5e544e; }
+.dock-foot { height: calc(var(--badge) + var(--safe-b)); padding: 0 16px var(--safe-b); display: flex; align-items: center; padding-right: 205px; background: #000; border-top: 1px solid var(--bord); font: 500 10px 'Oswald', sans-serif; letter-spacing: .5px; white-space: nowrap; overflow: hidden; text-transform: uppercase; color: #5e544e; }
 .tab { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 64px; min-height: 48px; justify-content: center; font-size: 11px; font-weight: 500; color: var(--doux); text-decoration: none; }
 .tab.on { color: #fff; }
 .code { font: 600 15px ui-monospace, Menlo, monospace; background: #000; border: 1px solid var(--bord-2); border-radius: 4px; padding: 6px 10px; letter-spacing: 1px; word-break: break-all; }
