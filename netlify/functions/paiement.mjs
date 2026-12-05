@@ -2,9 +2,12 @@
 // POST /.netlify/functions/paiement  { action, ... }
 //  - creer, confirmer : page invités (sans compte)
 //  - encaisser, annuler : espace DJ (en-tête Authorization: Bearer <jeton Supabase du DJ>)
+//  - devis_envoyer : espace DJ, e-mail du devis au client (SMTP Hostinger si SMTP_PASS est réglé)
+//  - acompte_creer, acompte_confirmer : page devis du client (lien secret, sans compte)
 // Principe : la carte de l'invité est seulement réservée ; elle est débitée si le DJ accepte
 // le titre, et la réservation est annulée s'il le refuse.
 import { SUPABASE_URL, SUPABASE_KEY } from '../../js/config.js';
+import tls from 'node:tls';
 
 const STRIPE = process.env.STRIPE_SECRET_KEY, SB_SECRET = process.env.SUPABASE_SECRET_KEY;
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
@@ -48,6 +51,49 @@ async function stripe(path, params, method = params ? 'POST' : 'GET') {
   if (!r.ok) throw new Err(502, 'Paiement : ' + (j.error?.message || r.status));
   return j;
 }
+
+// ---- E-mail (SMTP direct, sans bibliothèque) : SMTP_PASS obligatoire, le reste a des valeurs par défaut
+const SMTP = { host: process.env.SMTP_HOST || 'smtp.hostinger.com', port: Number(process.env.SMTP_PORT || 465), user: process.env.SMTP_USER || 'contact@belanim.fr', pass: process.env.SMTP_PASS };
+const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+const wrap76 = (s) => s.replace(/.{1,76}/g, '$&\r\n');
+function sendMail({ to, subject, text, html }) {
+  return new Promise((resolve, reject) => {
+    const sock = tls.connect({ host: SMTP.host, port: SMTP.port, servername: SMTP.host });
+    sock.setTimeout(15000, () => { sock.destroy(); reject(new Error('Serveur e-mail injoignable')); });
+    const boundary = 'b' + Math.random().toString(36).slice(2);
+    const msg = [
+      `From: BELANIM.FR <${SMTP.user}>`, `To: <${to}>`, `Reply-To: ${SMTP.user}`,
+      `Subject: =?UTF-8?B?${b64(subject)}?=`, `Date: ${new Date().toUTCString()}`,
+      `Message-ID: <${Date.now()}.${Math.random().toString(36).slice(2)}@belanim.fr>`, 'MIME-Version: 1.0',
+      `Content-Type: multipart/alternative; boundary="${boundary}"`, '',
+      `--${boundary}`, 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', wrap76(b64(text)),
+      `--${boundary}`, 'Content-Type: text/html; charset=utf-8', 'Content-Transfer-Encoding: base64', '', wrap76(b64(html)),
+      `--${boundary}--`, '',
+    ].join('\r\n');
+    const steps = [
+      [220, () => 'EHLO belanim.fr'], [250, () => 'AUTH LOGIN'], [334, () => b64(SMTP.user)], [334, () => b64(SMTP.pass)],
+      [235, () => `MAIL FROM:<${SMTP.user}>`], [250, () => `RCPT TO:<${to}>`], [250, () => 'DATA'],
+      [354, () => msg.replace(/^\./gm, '..') + '\r\n.'], [250, () => 'QUIT'],
+    ];
+    let i = 0, buf = '';
+    sock.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      const lines = buf.split('\r\n'); buf = lines.pop();
+      for (const line of lines) {
+        if (/^\d{3}-/.test(line)) continue;          // réponse sur plusieurs lignes : attendre la dernière
+        const code = Number(line.slice(0, 3));
+        if (i >= steps.length) { sock.end(); return resolve(); }
+        if (code !== steps[i][0]) { sock.destroy(); return reject(new Error(`Envoi refusé par le serveur e-mail (${line.slice(0, 80)})`)); }
+        sock.write(steps[i][1]() + '\r\n'); i++;
+      }
+    });
+    sock.on('error', (e) => reject(new Error('Serveur e-mail : ' + e.message)));
+  });
+}
+const htmlEsc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const euroTxt = (c) => (c / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
+const okSite = (u) => /^https:\/\/([a-z0-9-]+--)?myevent-belanim\.netlify\.app$|^https:\/\/myevent\.belanim\.fr$/.test(u || '');
+
 const isUuid = (v) => /^[0-9a-f-]{36}$/.test(v || '');
 const clean = (v, n) => String(v ?? '').trim().slice(0, n);
 
@@ -108,6 +154,68 @@ const actions = {
     }
     await patch(`song_requests?id=eq.${r.id}`, { payment_status: 'debite', status: 'accepte' });
     return { ok: true };
+  },
+  // ---- Devis : envoi au client par e-mail (DJ)
+  async devis_envoyer(b, req) {
+    await requireDJ(req);
+    if (!isUuid(b.quote_id)) throw new Err(400, 'Devis invalide');
+    const q = await one(`quotes?id=eq.${b.quote_id}&select=id,number,status,data,total_cents,public_token`);
+    if (!q) throw new Err(404, 'Devis introuvable');
+    if (q.status === 'signe') throw new Err(409, 'Ce devis est déjà signé');
+    const site = okSite(b.site) ? b.site : 'https://myevent-belanim.netlify.app';
+    const c = q.data?.client || {}, e = q.data?.essentiel || {};
+    const to = String(c.email || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new Err(400, 'E-mail du client invalide');
+    const link = `${site}/#/devis/${q.public_token}`;
+    const salut = c.civilite === 'Madame' ? 'Madame' : c.civilite === 'Monsieur' ? 'Monsieur' : 'Madame, Monsieur';
+    const date = e.date ? new Date(e.date + 'T12:00:00').toLocaleDateString('fr-FR') : '';
+    const dep = q.data?.deposit_pct ?? 30;
+    const subject = `Votre devis BELANIM.FR N° ${q.number} – ${e.type || 'Événement'} du ${date}`;
+    const text = `${salut},\n\nVeuillez trouver ci-dessous le lien vers ma meilleure proposition pour votre ${String(e.type || 'événement').toLowerCase()} du ${date}${e.lieu ? ' (' + e.lieu + ')' : ''}, d’un montant de ${euroTxt(q.total_cents)} (hors options).\n\nConsulter, choisir vos options et signer en ligne :\n${link}\n\nVous pouvez aussi l’imprimer, le signer avec la mention « Bon pour accord » et me le renvoyer.\n\nImportant : votre date n’est réservée qu’à réception de l’acompte de ${dep} %, réglable par carte directement depuis le lien ou par virement. Ce devis est valable 15 jours.\n\nJe reste à votre disposition pour toute question.\n\nChristophe Bellanger\nBELANIM.FR – 06 31 40 53 61 – contact@belanim.fr`;
+    const html = `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#111;max-width:560px">
+      <p>${htmlEsc(salut)},</p>
+      <p>Veuillez trouver ci-dessous ma meilleure proposition pour votre ${htmlEsc(String(e.type || 'événement').toLowerCase())} du <b>${htmlEsc(date)}</b>${e.lieu ? ' (' + htmlEsc(e.lieu) + ')' : ''}, d’un montant de <b>${euroTxt(q.total_cents)}</b> (hors options).</p>
+      <p style="margin:24px 0"><a href="${link}" style="background:#df0f23;color:#fff;padding:14px 22px;border-radius:8px;text-decoration:none;font-weight:bold">Voir et signer mon devis N° ${htmlEsc(q.number)}</a></p>
+      <p>Vous pouvez aussi l’imprimer, le signer avec la mention « Bon pour accord » et me le renvoyer.</p>
+      <p style="border-left:4px solid #df0f23;padding-left:10px"><b>Important : votre date n’est réservée qu’à réception de l’acompte de ${dep} %</b>, réglable par carte directement depuis le lien ou par virement. Ce devis est valable 15 jours.</p>
+      <p>Je reste à votre disposition pour toute question.</p>
+      <p>Christophe Bellanger<br><b>BELANIM.FR</b> – 06 31 40 53 61 – contact@belanim.fr</p></div>`;
+    if (!SMTP.pass) return { fallback: true, subject, text };
+    await sendMail({ to, subject, text, html });
+    await patch(`quotes?id=eq.${q.id}`, { status: 'envoye', sent_at: new Date().toISOString() });
+    return { ok: true };
+  },
+  // ---- Acompte du devis par carte (débit immédiat)
+  async acompte_creer(b) {
+    const token = clean(b.token, 80);
+    if (!/^[a-f0-9]{20,64}$/.test(token)) throw new Err(400, 'Devis introuvable');
+    const q = await one(`quotes?public_token=eq.${token}&select=id,number,status,deposit_cents,deposit_status,deposit_payment_intent`);
+    if (!q) throw new Err(404, 'Devis introuvable');
+    if (q.status !== 'signe') throw new Err(409, 'Signez d’abord le devis');
+    if (q.deposit_status === 'paye' || q.deposit_status === 'virement') throw new Err(409, 'L’acompte est déjà réglé');
+    if (!(q.deposit_cents >= 50)) throw new Err(409, 'Pas d’acompte à régler pour ce devis');
+    // Réutiliser le paiement en cours s'il est encore utilisable
+    if (q.deposit_payment_intent) {
+      const old = await stripe(`/payment_intents/${q.deposit_payment_intent}`);
+      if (old.amount === q.deposit_cents && ['requires_payment_method', 'requires_confirmation', 'requires_action'].includes(old.status)) return { client_secret: old.client_secret, amount_cents: old.amount };
+    }
+    const pi = await stripe('/payment_intents', {
+      amount: q.deposit_cents, currency: 'eur', automatic_payment_methods: { enabled: true },
+      description: `Acompte devis N° ${q.number}`, metadata: { quote_id: q.id, kind: 'acompte' },
+    });
+    await patch(`quotes?id=eq.${q.id}`, { deposit_payment_intent: pi.id, deposit_status: 'en_cours' });
+    return { client_secret: pi.client_secret, amount_cents: q.deposit_cents };
+  },
+  async acompte_confirmer(b) {
+    const token = clean(b.token, 80);
+    if (!/^[a-f0-9]{20,64}$/.test(token)) throw new Err(400, 'Devis introuvable');
+    const q = await one(`quotes?public_token=eq.${token}&select=id,deposit_payment_intent,deposit_status`);
+    if (!q?.deposit_payment_intent) throw new Err(404, 'Paiement introuvable');
+    if (q.deposit_status === 'paye') return { ok: true };
+    const pi = await stripe(`/payment_intents/${q.deposit_payment_intent}`);
+    if (pi.metadata?.quote_id !== q.id) throw new Err(400, 'Paiement incohérent');
+    if (pi.status === 'succeeded') { await patch(`quotes?id=eq.${q.id}`, { deposit_status: 'paye', deposit_paid_at: new Date().toISOString() }); return { ok: true }; }
+    return { ok: false, status: pi.status };
   },
   // Le DJ refuse : la réservation est annulée, l'invité n'est pas débité
   async annuler(b, req) {
