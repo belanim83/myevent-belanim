@@ -454,6 +454,37 @@ async function drawQR(el, text) {
     el.innerHTML = `<img alt="QR code des demandes invités" src="${await QR.toDataURL(text, { margin: 1, width: 440, color: { dark: '#000000', light: '#ffffff' } })}">`;
   } catch (e) { console.warn(e); el.innerHTML = '<p class="small" style="color:#000">QR indisponible : utilisez le lien.</p>'; }
 }
+// Affiche « Flashez-moi » : aperçu, enregistrement (image) et impression
+async function showPoster(ev, url, format) {
+  toast('Création de l’affiche…');
+  try {
+    const { makePoster } = await import('./affiche.js');
+    const cv = await makePoster({ url, title: ev.title, format });
+    const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+    const name = `Affiche QR ${format === 'a4' ? 'A4' : 'ecran'} - ${ev.title}`.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() + '.png';
+    const file = new File([blob], name, { type: 'image/png' });
+    const href = URL.createObjectURL(blob);
+    const box = document.createElement('div');
+    box.className = 'modal';
+    box.innerHTML = `<div class="card modal-card" style="max-width: 640px">
+      <b class="t" style="font-size: 18px">Affiche ${format === 'a4' ? 'A4' : 'écran 16:9'}</b>
+      <img src="${href}" alt="Aperçu de l’affiche" style="width: 100%; border-radius: 6px; max-height: 60vh; object-fit: contain; background: #000">
+      <div class="grid2">${navigator.canShare?.({ files: [file] }) ? '<button class="btn" id="pshare">Enregistrer / partager</button>' : `<a class="btn" href="${href}" download="${esc(name)}">Télécharger</a>`}<button class="btn ghost" id="pprint">Imprimer</button></div>
+      <button class="btn ghost" id="pclose">Fermer</button></div>`;
+    document.body.appendChild(box);
+    const close = () => { box.remove(); URL.revokeObjectURL(href); };
+    box.querySelector('#pclose').onclick = close;
+    box.onclick = (e) => { if (e.target === box) close(); };
+    const sh = box.querySelector('#pshare');
+    if (sh) sh.onclick = () => navigator.share({ files: [file], title: name }).catch(() => {});
+    box.querySelector('#pprint').onclick = () => {
+      const w = window.open('', '_blank');
+      if (!w) return toast('Autorisez les fenêtres pour imprimer, ou enregistrez l’image', true);
+      w.document.write(`<!doctype html><title>${esc(name)}</title><style>@page{size:${format === 'a4' ? 'A4 portrait' : 'A4 landscape'};margin:0}html,body{margin:0;background:#000}img{width:100%;height:100vh;object-fit:contain;display:block}</style><img src="${cv.toDataURL('image/png')}" onload="setTimeout(()=>print(),300)">`);
+      w.document.close();
+    };
+  } catch (e) { fail(e); }
+}
 async function viewGuestsInfo(ev, dj) {
   const url = guestUrl(ev);
   const win = ev.guests_open_from ? `du ${fmtDT(ev.guests_open_from)} au ${fmtDT(ev.guests_open_to)}` : 'le jour J (horaires à fixer par BELANIM.FR)';
@@ -465,11 +496,15 @@ async function viewGuestsInfo(ev, dj) {
       <div class="code">${esc(url)}</div>
       <p class="muted" style="font-size: 13px">Vos invités scannent ce code pour proposer des titres. Actif ${win}. Règle : <strong style="color: #fff">${pol}</strong>${ev.request_conditions ? ` (${esc(ev.request_conditions)})` : ''}.</p>
       <button class="btn ghost" id="copy">Copier le lien</button>
+      <div class="lbl" style="margin: 6px 0 0">Affiche « Flashez-moi » avec ce QR code</div>
+      <div class="grid2"><button class="btn sm" id="aff_ecran" style="width: 100%">Écran 16:9</button><button class="btn sm" id="aff_a4" style="width: 100%">A4 à imprimer</button></div>
     </section>
     ${dj ? '<div id="reqs"></div>' : ''}
   </main>${dj ? '' : tabs('')}`);
   drawQR(document.getElementById('qr'), url);
   document.getElementById('copy').onclick = () => navigator.clipboard.writeText(url).then(() => toast('Lien copié'));
+  document.getElementById('aff_ecran').onclick = () => showPoster(ev, url, 'ecran');
+  document.getElementById('aff_a4').onclick = () => showPoster(ev, url, 'a4');
   if (dj) {
     const load = async () => {
       const { data: all } = await sb.from('song_requests').select('*').eq('event_id', ev.id).order('created_at', { ascending: false });
