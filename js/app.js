@@ -120,6 +120,8 @@ const routes = [
   [/^\/dj\/e\/([\w-]+)\/documents$/, async (id) => viewDocuments(await getEvent(id), true), 'dj'],
   [/^\/dj\/e\/([\w-]+)\/invites$/, async (id) => viewGuestsInfo(await getEvent(id), true), 'dj'],
   [/^\/dj\/e\/([\w-]+)\/devis(?:\/(\d))?$/, viewQuoteEditor, 'dj'],
+  [/^\/dj\/archives$/, viewDJArchives, 'dj'],
+  [/^\/dj\/devis$/, viewQuoteRegister, 'dj'],
 ];
 async function getEvent(id) {
   const { data, error } = await sb.from('events').select('*').eq('id', id).single();
@@ -721,7 +723,8 @@ async function viewDJ() {
   if (error) throw error;
   const { data: mats } = await sb.from('material_requests').select('event_id').eq('status', 'en_attente');
   const pendingMat = new Set((mats || []).map(m => m.event_id));
-  const upcoming = evs.filter(e => daysLeft(e.event_date) >= -1), past = evs.filter(e => daysLeft(e.event_date) < -1);
+  const archived = evs.filter(e => e.archived_at), live = evs.filter(e => !e.archived_at);
+  const upcoming = live.filter(e => daysLeft(e.event_date) >= -1), past = live.filter(e => daysLeft(e.event_date) < -1);
   const card = (e) => {
     const sent = e.event_sections.filter(s => s.status === 'envoye').length;
     const st = pendingMat.has(e.id) ? ['wait', 'Demande matériel'] : sent ? ['todo', `${sent} à valider`] : e.event_sections.every(s => s.status === 'valide') ? ['ok', 'Tout validé'] : ['wait', 'En cours'];
@@ -738,6 +741,7 @@ async function viewDJ() {
       <h2 class="t">À venir (${upcoming.length})</h2>
       ${upcoming.length ? `<ul class="list">${upcoming.map(card).join('')}</ul>` : '<p class="muted">Aucun événement à venir.</p>'}
       ${past.length ? `<h2 class="t">Passés</h2><ul class="list">${past.map(card).join('')}</ul>` : ''}
+      <div class="grid2"><a class="btn ghost" href="#/dj/devis">${ic('doc', 18)} Registre des devis</a><a class="btn ghost" href="#/dj/archives">Archives (${archived.length})</a></div>
     </main>`);
   document.getElementById('lo').onclick = logout;
   drawSpotifyCard(document.getElementById('spo'));
@@ -835,7 +839,19 @@ async function viewDJEvent(id) {
       </div>
       <button class="btn ghost">Enregistrer</button>
     </form>
+    <h2 class="t">Archiver ou supprimer</h2>
+    <section class="card" style="display: flex; flex-direction: column; gap: 10px">
+      ${ev.archived_at ? `<span class="small">Archivé le ${fmtDT(ev.archived_at)}.</span><button class="btn ghost" id="unarch">Restaurer l’événement</button>`
+        : `<span class="small">L’archive retire l’événement de vos listes sans rien effacer (fiche, échanges, devis). Vous pouvez le restaurer à tout moment.</span><button class="btn ghost" id="arch">Archiver l’événement</button>`}
+      ${quote && (quote.status === 'signe' || quote.deposit_status === 'paye' || quote.deposit_status === 'virement')
+        ? '<span class="small" style="color: var(--or)">Devis signé ou acompte reçu : cet événement ne peut pas être supprimé, seulement archivé (trace de la vente).</span>'
+        : `<button class="btn ghost" id="del" style="border-color: var(--rouge); color: var(--rouge-clair)">Supprimer définitivement</button>`}
+    </section>
   </main>`);
+  const archBtn = document.getElementById('arch'), unarch = document.getElementById('unarch'), del = document.getElementById('del');
+  if (archBtn) archBtn.onclick = async () => { const { error } = await sb.from('events').update({ archived_at: new Date().toISOString() }).eq('id', ev.id); if (error) return fail(error); toast('Événement archivé'); go('/dj'); };
+  if (unarch) unarch.onclick = async () => { const { error } = await sb.from('events').update({ archived_at: null }).eq('id', ev.id); if (error) return fail(error); toast('Événement restauré'); viewDJEvent(id); };
+  if (del) del.onclick = () => deleteEvent(ev);
   document.getElementById('cpinv').onclick = () => navigator.clipboard.writeText(invite).then(() => toast('Message copié : collez-le dans un e-mail ou un SMS'));
   const upd = async (patch, msg) => { const { error } = await sb.from('events').update(patch).eq('id', ev.id); if (error) return fail(error); toast(msg); viewDJEvent(id); };
   document.getElementById('info').onsubmit = (e) => {
@@ -1170,6 +1186,49 @@ async function viewQuoteClient(token) {
       };
     } catch (err) { toast(err.message, true); cb.disabled = false; }
   };
+}
+
+
+// ---------------------------------------------------------------- archives et suppression
+async function deleteEvent(ev) {
+  const ans = prompt(`Supprimer définitivement « ${ev.title} » ?\n\nTout sera effacé : fiche du client, échanges, demandes des invités et devis. Cette action est irréversible.\n\nPour confirmer, tapez SUPPRIMER :`);
+  if (ans === null) return;
+  if (ans.trim().toUpperCase() !== 'SUPPRIMER') return toast('Suppression annulée : le mot saisi ne correspond pas', true);
+  const { error } = await sb.from('events').delete().eq('id', ev.id);
+  if (error) return fail(error);
+  toast('Événement supprimé'); go('/dj');
+}
+async function viewDJArchives() {
+  const { data: evs, error } = await sb.from('events').select('*, quotes(number,status,deposit_status,created_at)').not('archived_at', 'is', null).order('event_date', { ascending: false });
+  if (error) throw error;
+  render(`${top('Archives', '/dj')}<main class="main">
+    <p class="muted">Événements retirés de vos listes. Rien n’est effacé : vous pouvez les consulter, les restaurer ou les supprimer.</p>
+    ${evs.length ? `<ul class="list">${evs.map(e => { const q = [...(e.quotes || [])].sort((a, b) => b.created_at.localeCompare(a.created_at))[0]; return `<li class="card" style="display: flex; flex-direction: column; gap: 8px">
+      <a href="#/dj/e/${e.id}" style="text-decoration: none; display: flex; flex-direction: column; gap: 4px"><span class="row" style="justify-content: space-between"><b>${esc(e.title)}</b>${quoteBadge(q)}</span><span class="small">${esc(e.event_type)} · ${fmtShort(e.event_date)}${q ? ' · devis ' + esc(q.number) : ''} · archivé le ${fmtShort(e.archived_at.slice(0, 10))}</span></a>
+      <div class="grid2"><button class="btn ghost sm" data-res="${e.id}">Restaurer</button>${q && (q.status === 'signe' || q.deposit_status === 'paye' || q.deposit_status === 'virement') ? '<span class="small" style="align-self: center">Signé : conservé</span>' : `<button class="btn ghost sm" data-del="${e.id}" style="color: var(--rouge-clair)">Supprimer</button>`}</div></li>`; }).join('')}</ul>`
+      : '<div class="card"><p class="muted">Aucun événement archivé.</p></div>'}
+  </main>`);
+  document.querySelectorAll('[data-res]').forEach(b => b.onclick = async () => { const { error: e } = await sb.from('events').update({ archived_at: null }).eq('id', b.dataset.res); if (e) return fail(e); toast('Événement restauré'); viewDJArchives(); });
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => deleteEvent(evs.find(e => e.id === b.dataset.del)).then(() => location.hash === '#/dj' ? null : viewDJArchives()));
+}
+async function viewQuoteRegister() {
+  const { data: qs, error } = await sb.from('quotes').select('id,number,status,deposit_status,total_cents,signed_total_cents,created_at,data,events(id,title,event_date,archived_at)').order('number', { ascending: false });
+  if (error) throw error;
+  let filter = 'tous';
+  const draw = () => {
+    const list = qs.filter(q => filter === 'tous' || (filter === 'acompte' ? (q.deposit_status === 'paye' || q.deposit_status === 'virement') : q.status === filter));
+    const sum = list.reduce((s, q) => s + (q.signed_total_cents ?? q.total_cents ?? 0), 0);
+    render(`${top('Registre des devis', '/dj')}<main class="main">
+      <div class="chips">${[['tous', 'Tous'], ['brouillon', 'Brouillons'], ['envoye', 'Envoyés'], ['signe', 'Signés'], ['acompte', 'Acompte reçu']].map(([v, l]) => `<label class="chip"><input type="radio" name="qf" value="${v}"${v === filter ? ' checked' : ''}>${l}</label>`).join('')}</div>
+      <p class="small">${list.length} devis · total ${euro(sum)}</p>
+      ${list.length ? `<ul class="list">${list.map(q => `<li><a class="card" href="#/dj/e/${q.events?.id}/devis/4" style="display: flex; flex-direction: column; gap: 4px; text-decoration: none">
+        <span class="row" style="justify-content: space-between"><b>N° ${esc(q.number)}</b>${quoteBadge(q)}</span>
+        <span class="small">${esc(q.data?.client?.noms || q.events?.title || '')} · ${esc(q.data?.essentiel?.type || '')} du ${fmtShort(q.events?.event_date)}${q.events?.archived_at ? ' · <span style="color: var(--or)">archivé</span>' : ''}</span>
+        <span class="small" style="color: #fff">${euro(q.signed_total_cents ?? q.total_cents ?? 0)}</span></a></li>`).join('')}</ul>` : '<div class="card"><p class="muted">Aucun devis.</p></div>'}
+    </main>`);
+    document.querySelectorAll('input[name="qf"]').forEach(r => r.onchange = () => { filter = r.value; draw(); });
+  };
+  draw();
 }
 
 // ---------------------------------------------------------------- démarrage
