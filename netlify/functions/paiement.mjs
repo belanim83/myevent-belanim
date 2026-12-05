@@ -155,6 +155,16 @@ const actions = {
     await patch(`song_requests?id=eq.${r.id}`, { payment_status: 'debite', status: 'accepte' });
     return { ok: true };
   },
+  // ---- Apple Pay / Google Pay : état (et enregistrement si besoin) du domaine du site auprès de Stripe
+  async apple_pay(b) {
+    if (!okSite(b.site)) throw new Err(400, 'Domaine non autorisé');
+    const host = new URL(b.site).host;
+    let list = await stripe(`/payment_method_domains?domain_name=${encodeURIComponent(host)}`);
+    let d = list.data?.[0];
+    if (!d) d = await stripe('/payment_method_domains', { domain_name: host });
+    else if (d.apple_pay?.status !== 'active') d = await stripe(`/payment_method_domains/${d.id}/validate`, {});
+    return { domain: d.domain_name, enabled: d.enabled, livemode: d.livemode, apple_pay: d.apple_pay, google_pay: d.google_pay };
+  },
   // ---- Devis : envoi au client par e-mail (DJ)
   async devis_envoyer(b, req) {
     await requireDJ(req);
