@@ -49,6 +49,7 @@ const ICONS = {
   send: '<path d="M4 12l16-8-6 16-3-7z"/>',
   out: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',
   check: '<path d="M5 12l5 5L20 7"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
 };
 const ic = (n, s = 22, c = 'currentColor') => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 const badge = (st) => `<span class="badge ${STATUS[st].cls}">${st === 'valide' ? ic('check', 11) : ''}${STATUS[st].label}</span>`;
@@ -246,10 +247,14 @@ async function viewHome() {
   const d = daysLeft(ev.event_date);
   const todo = SECTIONS.filter(s => secs[s.id]?.status === 'a_remplir').map(s => s.title);
   const { count: unread } = await sb.from('messages').select('id', { count: 'exact', head: true }).eq('event_id', ev.id).eq('author_role', 'dj');
+  const news = await clientNews(ev, secs);
+  const newFor = (k) => news.filter(n => n.key === k).length;
+  const dot = (k) => newFor(k) ? '<span class="newdot">Nouveau</span>' : '';
   render(`<header class="top" style="justify-content: space-between"><div><div class="small">Bonjour</div><h1 class="t">${esc(ev.title)}</h1>
       <a href="#/evenements" class="small" style="color: var(--or); text-decoration: none">${S.events.length > 1 ? `Mes événements (${S.events.length}) · changer ›` : 'Ajouter un autre événement ›'}</a></div>
-      <button class="back" id="lo" aria-label="Se déconnecter">${ic('out')}</button></header>
+      <div class="row" style="gap: 2px"><button class="back notif" id="nt" aria-label="${news.length ? news.length + ' nouveauté' + (news.length > 1 ? 's' : '') + ' depuis votre dernière visite' : 'Aucune nouveauté'}">${ic('mail')}${news.length ? `<span class="notif-n">${news.length > 9 ? '9+' : news.length}</span>` : ''}</button><button class="back" id="lo" aria-label="Se déconnecter">${ic('out')}</button></div></header>
     <main class="main">
+      ${news.length ? `<button class="card notice" id="ntb" style="text-align: left; cursor: pointer; color: inherit; font: inherit; width: 100%">${ic('mail', 20, 'var(--rouge)')}<span><b>${news.length} nouveauté${news.length > 1 ? 's' : ''} depuis votre dernière visite</b><br><span class="small">${esc(news.slice(0, 2).map(n => n.text).join(' · '))}${news.length > 2 ? '…' : ''}</span></span></button>` : ''}
       <section class="card hero"><div style="font-size: 13px; font-weight: 500">${esc(ev.event_type)} · ${fmtDate(ev.event_date)}</div>
         <div class="row" style="align-items: baseline; margin-top: 4px"><span class="big">${jLabel(d)}</span>${d > 0 ? '<span>avant le grand jour</span>' : ''}</div>
         ${ev.venue ? `<div style="font-size: 13px; margin-top: 6px">${esc(ev.venue)}</div>` : ''}</section>
@@ -258,12 +263,15 @@ async function viewHome() {
         <p class="muted" style="font-size: 13px; margin-top: 12px">${todo.length ? `Reste à compléter : <strong style="color: var(--or)">${todo.join(', ')}</strong>.` : 'Toutes les rubriques ont été envoyées. Merci !'}</p></section>
       <h2 class="t">Préparer ma soirée</h2>
       <div class="grid2">
-        ${SECTIONS.map(s => `<a class="card tile" href="#/s/${s.id}">${ic(s.icon, 24, 'var(--rouge)')}<b>${s.title}</b>${s.id === 'animations' && ev.material_locked ? `<span class="badge ok">${ic('lock', 11)}Verrouillé</span>` : badge(secs[s.id]?.status || 'a_remplir')}</a>`).join('')}
+        ${SECTIONS.map(s => `<a class="card tile" href="#/s/${s.id}">${dot('s_' + s.id)}${ic(s.icon, 24, 'var(--rouge)')}<b>${s.title}</b>${s.id === 'animations' && ev.material_locked ? `<span class="badge ok">${ic('lock', 11)}Verrouillé</span>` : badge(secs[s.id]?.status || 'a_remplir')}</a>`).join('')}
         <a class="card tile" href="#/invites">${ic('qr', 24, 'var(--rouge)')}<b>Demandes des invités</b><span class="badge ok">QR code</span></a>
-        <a class="card tile" href="#/echanges">${ic('chat', 24, 'var(--rouge)')}<b>Échanges</b><span class="badge ok">${unread || 0} message${unread > 1 ? 's' : ''} du DJ</span></a>
+        <a class="card tile" href="#/echanges">${dot('msg')}${ic('chat', 24, 'var(--rouge)')}<b>Échanges</b><span class="badge ok">${unread || 0} message${unread > 1 ? 's' : ''} du DJ</span></a>
       </div>
     </main>${tabs('Accueil')}`);
   document.getElementById('lo').onclick = logout;
+  const openNews = () => showNews(ev, news);
+  document.getElementById('nt').onclick = openNews;
+  const ntb = document.getElementById('ntb'); if (ntb) ntb.onclick = openNews;
 }
 
 async function viewFiche() {
@@ -271,6 +279,64 @@ async function viewFiche() {
   render(`${top('Ma fiche', '/home')}<main class="main"><ul class="list">
     ${SECTIONS.map(s => { const p = sectionProgress(s.id, secs[s.id]?.data); return `<li><a class="card row" href="#/s/${s.id}" style="text-decoration: none; gap: 12px">${ic(s.icon, 24, 'var(--rouge)')}<span style="flex: 1"><b>${s.title}</b><br><span class="small">${p.filled}/${p.n} renseigné${p.filled > 1 ? 's' : ''}</span></span>${badge(secs[s.id]?.status || 'a_remplir')}</a></li>`; }).join('')}
   </ul></main>${tabs('Ma fiche')}`);
+}
+
+
+// ---------------------------------------------------------------- nouveautés côté client (depuis la dernière visite)
+// Mémorisé sur l'appareil : dernière date vue pour chaque zone (messages, rubriques, documents, devis)
+const seenKey = (id) => 'myevent.seen.' + id;
+function seenGet(id) { try { return JSON.parse(localStorage.getItem(seenKey(id)) || 'null'); } catch (e) { return null; } }
+function seenSet(id, patch) {
+  try {
+    const cur = seenGet(id) || {};
+    for (const [k, v] of Object.entries(patch)) if (v && (!cur[k] || v > cur[k])) cur[k] = v;
+    localStorage.setItem(seenKey(id), JSON.stringify(cur));
+  } catch (e) { /* stockage indisponible */ }
+}
+async function clientNews(ev, secs) {
+  const [{ data: msgs }, { data: docs }] = await Promise.all([
+    sb.from('messages').select('created_at, author_role, body').eq('event_id', ev.id).neq('author_role', 'client').order('created_at'),
+    sb.from('documents').select('created_at, title').eq('event_id', ev.id).order('created_at'),
+  ]);
+  const seen = seenGet(ev.id);
+  if (!seen || seen.msg === undefined) {
+    // première visite sur cet appareil : on part d'aujourd'hui
+    const base = { ...(seen || {}), msg: msgs?.at(-1)?.created_at || '0', docs: docs?.at(-1)?.created_at || '0', sign: ev.quote_signed_at || '0' };
+    for (const s of SECTIONS) base['s_' + s.id] ||= secs[s.id]?.updated_at || '0';
+    try { localStorage.setItem(seenKey(ev.id), JSON.stringify(base)); } catch (e) { /* stockage indisponible */ }
+    return [];
+  }
+  const news = [];
+  const newMsgs = (msgs || []).filter(m => m.created_at > (seen.msg || ''));
+  if (newMsgs.length) news.push({ key: 'msg', href: '#/echanges', icon: 'chat', at: newMsgs.at(-1).created_at,
+    text: newMsgs.length > 1 ? `${newMsgs.length} nouveaux messages de BELANIM.FR` : `Nouveau message : « ${newMsgs[0].body.slice(0, 60)}${newMsgs[0].body.length > 60 ? '…' : ''} »` });
+  for (const s of SECTIONS) {
+    const r = secs[s.id];
+    if (r?.updated_at && r.updated_at > (seen['s_' + s.id] || '')) {
+      const what = r.status === 'valide' ? 'validée par BELANIM.FR' : r.status === 'a_remplir' ? 'rouverte, vous pouvez la modifier' : 'mise à jour par BELANIM.FR';
+      news.push({ key: 's_' + s.id, href: '#/s/' + s.id, icon: s.icon, at: r.updated_at, text: `${s.title} : rubrique ${what}` });
+    }
+  }
+  const newDocs = (docs || []).filter(d => d.created_at > (seen.docs || ''));
+  if (newDocs.length) news.push({ key: 'docs', href: '#/documents', icon: 'doc', at: newDocs.at(-1).created_at, text: newDocs.length > 1 ? `${newDocs.length} nouveaux documents` : `Nouveau document : ${newDocs[0].title}` });
+  if (ev.quote_signed_at && ev.quote_signed_at > (seen.sign || '')) news.push({ key: 'sign', href: '#/s/animations', icon: 'lock', at: ev.quote_signed_at, text: 'Devis signé : votre matériel est réservé et verrouillé' });
+  return news.sort((a, b) => b.at.localeCompare(a.at));
+}
+function showNews(ev, news) {
+  const box = document.createElement('div');
+  box.className = 'modal';
+  box.innerHTML = `<div class="card modal-card" role="dialog" aria-modal="true" aria-labelledby="ntitle">
+    <b id="ntitle" class="t" style="font-size: 18px">Nouveautés</b>
+    ${news.length ? `<ul class="list">${news.map((n, i) => `<li><a class="card row" href="${n.href}" data-n="${i}" style="gap: 10px; text-decoration: none; padding: 10px 12px">${ic(n.icon, 20, 'var(--rouge)')}<span style="flex: 1; font-size: 14px">${esc(n.text)}<br><span class="small">${fmtDT(n.at)}</span></span></a></li>`).join('')}</ul>
+      <button class="btn ghost" id="nall">Tout marquer comme lu</button>` : '<p class="muted">Rien de nouveau depuis votre dernière visite.</p>'}
+    <button class="btn ghost" id="nclose">Fermer</button></div>`;
+  document.body.appendChild(box);
+  const close = () => box.remove();
+  box.querySelector('#nclose').onclick = close;
+  box.onclick = (e) => { if (e.target === box) close(); };
+  box.querySelectorAll('[data-n]').forEach(a => a.onclick = () => { const n = news[+a.dataset.n]; if (n.key === 'sign') seenSet(ev.id, { sign: n.at }); close(); });
+  const all = box.querySelector('#nall');
+  if (all) all.onclick = () => { const p = {}; for (const n of news) p[n.key] = n.at; seenSet(ev.id, p); close(); viewHome(); };
 }
 
 // ---------------------------------------------------------------- rubrique (client et DJ)
@@ -329,6 +395,7 @@ async function viewSection(ev, sectionId, dj) {
   if (!def || !ev) return go(homeFor());
   const { data: row, error } = await sb.from('event_sections').select('*').eq('event_id', ev.id).eq('section', sectionId).single();
   if (error) throw error;
+  if (!dj) seenSet(ev.id, { ['s_' + sectionId]: row.updated_at });
   let draft = structuredClone(row.data || {});
   let locks = new Set(row.locked_fields || []);
   const base = dj ? `/dj/e/${ev.id}` : '';
@@ -372,7 +439,7 @@ async function viewSection(ev, sectionId, dj) {
       if (status) patch.status = status;
       const { data, error } = await sb.from('event_sections').update(patch).eq('event_id', ev.id).eq('section', sectionId).select().single();
       if (error) { fail(error); return false; }
-      Object.assign(row, data); draft = structuredClone(data.data); locks = new Set(data.locked_fields);
+      Object.assign(row, data); if (!dj) seenSet(ev.id, { ['s_' + sectionId]: data.updated_at }); draft = structuredClone(data.data); locks = new Set(data.locked_fields);
       return true;
     };
     form.onsubmit = async (e) => { e.preventDefault(); if (await save()) { toast('Enregistré'); draw(); } };
@@ -417,6 +484,7 @@ async function viewMessages(ev, dj) {
       : `<div class="msg ${m.author_role === me ? 'me' : 'them'}"><div class="small" style="margin-bottom: 4px">${m.author_role === 'dj' ? 'BELANIM.FR' : (dj ? esc(ev.title) : 'Vous')} · ${fmtDT(m.created_at)}</div><div class="bubble">${esc(m.body)}</div></div>`).join('')
       : '<p class="muted" style="text-align: center">Aucun message pour le moment.</p>';
     if (list) { list.innerHTML = html; window.scrollTo(0, document.body.scrollHeight); }
+    if (!dj && msgs.length) seenSet(ev.id, { msg: msgs[msgs.length - 1].created_at });
   };
   render(`${top('Échanges', dj ? `/dj/e/${ev.id}` : '/home')}<main class="main">
     <p class="small" style="text-align: center">Chaque échange est daté et conservé : c’est la main courante de votre événement.</p>
@@ -438,6 +506,7 @@ async function viewMessages(ev, dj) {
 async function viewDocuments(ev, dj) {
   const { data: docs, error } = await sb.from('documents').select('*').eq('event_id', ev.id).order('created_at');
   if (error) throw error;
+  if (!dj && docs.length) seenSet(ev.id, { docs: docs.map(d => d.created_at).sort().pop() });
   const lab = { a_signer: ['todo', 'À signer'], signe: ['ok', 'Signé'], paye: ['ok', 'Payé'], a_venir: ['wait', 'À venir'], info: ['ok', 'Info'] };
   render(`${top('Documents', dj ? `/dj/e/${ev.id}` : '/home')}<main class="main">
     <p class="muted">Devis, contrat et factures de votre événement.</p>
@@ -454,6 +523,37 @@ async function drawQR(el, text) {
     el.innerHTML = `<img alt="QR code des demandes invités" src="${await QR.toDataURL(text, { margin: 1, width: 440, color: { dark: '#000000', light: '#ffffff' } })}">`;
   } catch (e) { console.warn(e); el.innerHTML = '<p class="small" style="color:#000">QR indisponible : utilisez le lien.</p>'; }
 }
+// Affiche « Flashez-moi » : aperçu, enregistrement (image) et impression
+async function showPoster(ev, url, format) {
+  toast('Création de l’affiche…');
+  try {
+    const { makePoster } = await import('./affiche.js');
+    const cv = await makePoster({ url, title: ev.title, format, sub: ev.votes_enabled === false ? 'Le DJ reçoit votre demande en direct !' : 'Et votez pour les demandes des autres !' });
+    const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+    const name = `Affiche QR ${format === 'a4' ? 'A4' : 'ecran'} - ${ev.title}`.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() + '.png';
+    const file = new File([blob], name, { type: 'image/png' });
+    const href = URL.createObjectURL(blob);
+    const box = document.createElement('div');
+    box.className = 'modal';
+    box.innerHTML = `<div class="card modal-card" style="max-width: 640px">
+      <b class="t" style="font-size: 18px">Affiche ${format === 'a4' ? 'A4' : 'écran 16:9'}</b>
+      <img src="${href}" alt="Aperçu de l’affiche" style="width: 100%; border-radius: 6px; max-height: 60vh; object-fit: contain; background: #000">
+      <div class="grid2">${navigator.canShare?.({ files: [file] }) ? '<button class="btn" id="pshare">Enregistrer / partager</button>' : `<a class="btn" href="${href}" download="${esc(name)}">Télécharger</a>`}<button class="btn ghost" id="pprint">Imprimer</button></div>
+      <button class="btn ghost" id="pclose">Fermer</button></div>`;
+    document.body.appendChild(box);
+    const close = () => { box.remove(); URL.revokeObjectURL(href); };
+    box.querySelector('#pclose').onclick = close;
+    box.onclick = (e) => { if (e.target === box) close(); };
+    const sh = box.querySelector('#pshare');
+    if (sh) sh.onclick = () => navigator.share({ files: [file], title: name }).catch(() => {});
+    box.querySelector('#pprint').onclick = () => {
+      const w = window.open('', '_blank');
+      if (!w) return toast('Autorisez les fenêtres pour imprimer, ou enregistrez l’image', true);
+      w.document.write(`<!doctype html><title>${esc(name)}</title><style>@page{size:${format === 'a4' ? 'A4 portrait' : 'A4 landscape'};margin:0}html,body{margin:0;background:#000}img{width:100%;height:100vh;object-fit:contain;display:block}</style><img src="${cv.toDataURL('image/png')}" onload="setTimeout(()=>print(),300)">`);
+      w.document.close();
+    };
+  } catch (e) { fail(e); }
+}
 async function viewGuestsInfo(ev, dj) {
   const url = guestUrl(ev);
   const win = ev.guests_open_from ? `du ${fmtDT(ev.guests_open_from)} au ${fmtDT(ev.guests_open_to)}` : 'le jour J (horaires à fixer par BELANIM.FR)';
@@ -465,17 +565,22 @@ async function viewGuestsInfo(ev, dj) {
       <div class="code">${esc(url)}</div>
       <p class="muted" style="font-size: 13px">Vos invités scannent ce code pour proposer des titres. Actif ${win}. Règle : <strong style="color: #fff">${pol}</strong>${ev.request_conditions ? ` (${esc(ev.request_conditions)})` : ''}.</p>
       <button class="btn ghost" id="copy">Copier le lien</button>
+      <div class="lbl" style="margin: 6px 0 0">Affiche « Flashez-moi » avec ce QR code</div>
+      <div class="grid2"><button class="btn sm" id="aff_ecran" style="width: 100%">Écran 16:9</button><button class="btn sm" id="aff_a4" style="width: 100%">A4 à imprimer</button></div>
     </section>
     ${dj ? '<div id="reqs"></div>' : ''}
   </main>${dj ? '' : tabs('')}`);
   drawQR(document.getElementById('qr'), url);
   document.getElementById('copy').onclick = () => navigator.clipboard.writeText(url).then(() => toast('Lien copié'));
+  document.getElementById('aff_ecran').onclick = () => showPoster(ev, url, 'ecran');
+  document.getElementById('aff_a4').onclick = () => showPoster(ev, url, 'a4');
   if (dj) {
     const load = async () => {
       const { data: all } = await sb.from('song_requests').select('*').eq('event_id', ev.id).order('created_at', { ascending: false });
       // Une demande payante n'apparaît qu'une fois la carte réservée. En attente : prioritaires, puis payées, puis le reste.
       const rank = (r) => r.status !== 'en_attente' ? 3 : r.priority ? 0 : r.amount_cents ? 1 : 2;
-      const data = (all || []).filter(r => r.payment_status !== 'en_cours').sort((a, b) => rank(a) - rank(b));
+      const score = (r) => (r.likes || 0) - (r.dislikes || 0);
+      const data = (all || []).filter(r => r.payment_status !== 'en_cours').sort((a, b) => rank(a) - rank(b) || (a.status === 'en_attente' ? score(b) - score(a) : 0));
       const cashed = data.filter(r => r.payment_status === 'debite').reduce((t, r) => t + (r.amount_cents || 0), 0);
       const payLabel = (r) => !r.amount_cents ? 'Demande gratuite' : ({ autorise: `💳 ${euros(r.amount_cents)} réservés`, debite: `💳 ${euros(r.amount_cents)} encaissés`, annule: `Réservation de ${euros(r.amount_cents)} annulée`, echec: `⚠️ Paiement de ${euros(r.amount_cents)} non encaissé` }[r.payment_status] || '');
       const lab = { en_attente: ['wait', 'En attente'], accepte: ['ok', 'Accepté'], refuse: ['todo', 'Refusé'], joue: ['ok', 'Joué'] };
@@ -483,7 +588,7 @@ async function viewGuestsInfo(ev, dj) {
         try { const r = await spotifyCall('ajouter', { request_id: id }); ev.spotify_playlist_id = r.playlist_id; toast(r.created ? 'Playlist de la soirée créée, titre ajouté' : 'Titre ajouté à la playlist'); }
         catch (e) { toast(e.message, true); }
       };
-      document.getElementById('reqs').innerHTML = `${ev.spotify_playlist_id ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://open.spotify.com/playlist/${esc(ev.spotify_playlist_id)}">${ic('music', 18)} Ouvrir la playlist de la soirée</a>` : ''}<h2 class="t">Demandes reçues (${data.length})</h2>${cashed ? `<p class="muted">Encaissé ce soir : <b style="color: #fff">${euros(cashed)}</b></p>` : ''}<ul class="list">${data.map(r => `<li class="card" style="display: flex; flex-direction: column; gap: 8px${r.priority && r.status === 'en_attente' ? '; border-color: var(--or)' : ''}">${r.priority ? `<span class="badge wait" style="align-self: flex-start">Prioritaire</span>` : ''}<span class="row" style="gap: 10px">${trackLine({ title: r.title, artist: r.artist, cover: r.cover_url })}<span class="badge ${lab[r.status][0]}">${lab[r.status][1]}</span></span><span class="small">${r.guest_name ? 'Par ' + esc(r.guest_name) + ' · ' : ''}${fmtDT(r.created_at)}${r.in_playlist ? ' · <span style="color: var(--or)">✓ dans la playlist</span>' : ''}${payLabel(r) ? `<br><span style="color: #fff">${payLabel(r)}</span>` : ''}</span>
+      document.getElementById('reqs').innerHTML = `${ev.spotify_playlist_id ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://open.spotify.com/playlist/${esc(ev.spotify_playlist_id)}">${ic('music', 18)} Ouvrir la playlist de la soirée</a>` : ''}<h2 class="t">Demandes reçues (${data.length})</h2>${cashed ? `<p class="muted">Encaissé ce soir : <b style="color: #fff">${euros(cashed)}</b></p>` : ''}<ul class="list">${data.map(r => `<li class="card" style="display: flex; flex-direction: column; gap: 8px${r.priority && r.status === 'en_attente' ? '; border-color: var(--or)' : ''}">${r.priority ? `<span class="badge wait" style="align-self: flex-start">Prioritaire</span>` : ''}<span class="row" style="gap: 10px">${trackLine({ title: r.title, artist: r.artist, cover: r.cover_url })}<span class="badge ${lab[r.status][0]}">${lab[r.status][1]}</span></span><span class="small">${r.likes || r.dislikes ? `<b style="color: #fff">👍 ${r.likes || 0} · 👎 ${r.dislikes || 0}</b> · ` : ''}${r.guest_name ? 'Par ' + esc(r.guest_name) + ' · ' : ''}${fmtDT(r.created_at)}${r.in_playlist ? ' · <span style="color: var(--or)">✓ dans la playlist</span>' : ''}${payLabel(r) ? `<br><span style="color: #fff">${payLabel(r)}</span>` : ''}</span>
         ${r.status === 'accepte' && r.spotify_track_id && !r.in_playlist ? `<button class="btn sm" data-pl="${r.id}" style="width: 100%">${ic('plus', 16)} Ajouter à la playlist de la soirée</button>` : ''}
         <span class="row"><button class="btn sm" data-st="accepte" data-id="${r.id}">Accepter</button><button class="btn sm ghost" data-st="refuse" data-id="${r.id}">Refuser</button><button class="btn sm ghost" data-st="joue" data-id="${r.id}">Joué</button></span><a class="btn sm ghost" style="width: 100%" target="_blank" rel="noopener" href="${r.spotify_track_id ? `https://open.spotify.com/track/${esc(r.spotify_track_id)}` : `https://open.spotify.com/search/${encodeURIComponent((r.title + ' ' + (r.artist || '')).trim())}`}">${ic('music', 16)} ${r.spotify_track_id ? 'Ouvrir le titre dans Spotify' : 'Chercher dans Spotify'}</a></li>`).join('')}</ul>`;
       document.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => {
@@ -589,6 +694,31 @@ async function payCall(action, body) {
   return j;
 }
 
+
+// Votes des invités : liste des titres en attente avec 👍 / 👎 (un vote par téléphone, modifiable)
+async function drawVotes(code) {
+  const box = document.getElementById('votes');
+  if (!box) return;
+  const { data, error } = await sb.rpc('guest_requests', { p_guest_code: code, p_device_id: deviceId() });
+  if (error || !document.body.contains(box)) return;
+  box.innerHTML = `<h2 class="t">Titres en attente : votez !</h2>
+    ${data.length ? `<p class="small" style="margin: 0">👍 pour faire remonter un titre chez le DJ, 👎 s’il ne vous plaît pas. Touchez à nouveau pour retirer votre vote.</p>
+    <ul class="list">${data.map(r => `<li class="card row" style="gap: 10px; padding: 8px 10px">${trackLine({ title: r.title, artist: r.artist, cover: r.cover_url })}
+      <button type="button" class="vote${r.my_vote === 1 ? ' on' : ''}" data-v="1" data-id="${r.id}" aria-label="J’aime ${esc(r.title)}" aria-pressed="${r.my_vote === 1}">👍 <span>${r.likes}</span></button>
+      <button type="button" class="vote down${r.my_vote === -1 ? ' on' : ''}" data-v="-1" data-id="${r.id}" aria-label="J’aime pas ${esc(r.title)}" aria-pressed="${r.my_vote === -1}">👎 <span>${r.dislikes}</span></button></li>`).join('')}</ul>`
+      : '<p class="small" style="margin: 0">Aucun titre en attente pour le moment. Soyez le premier à en proposer un !</p>'}`;
+  box.querySelectorAll('[data-v]').forEach(b => b.onclick = async () => {
+    const mine = data.find(r => r.id === b.dataset.id)?.my_vote;
+    const val = Number(b.dataset.v) === mine ? 0 : Number(b.dataset.v);
+    box.querySelectorAll(`[data-id="${b.dataset.id}"]`).forEach(x => { x.disabled = true; });
+    const { error: e } = await sb.rpc('vote_song', { p_guest_code: code, p_request_id: b.dataset.id, p_device_id: deviceId(), p_value: val });
+    if (e) toast(e.message, true);
+    drawVotes(code);
+  });
+  clearTimeout(drawVotes._t);
+  drawVotes._t = setTimeout(() => { if (document.body.contains(box)) drawVotes(code); }, 20000);
+}
+
 // Identifiant anonyme du téléphone (une demande gratuite par téléphone et par soirée)
 function deviceId() {
   let id = null;
@@ -646,6 +776,7 @@ async function viewGuest(code) {
       ${conds}` : `<div class="card notice"><span>${free ? 'Vous avez déjà utilisé votre demande gratuite pour cette soirée. Merci !' : 'Les demandes ne sont pas ouvertes pour cette soirée.'}</span></div>`}
     </form>
     <section id="pay" class="card" style="display: none; flex-direction: column; gap: 14px"></section>
+    ${info?.votes_enabled ? `<section id="votes" style="display: flex; flex-direction: column; gap: 10px"></section>` : ''}
     <p class="small" style="text-align: center">Les demandes ne sont actives que pendant la soirée.</p>
   </main>`);
   const manual = document.getElementById('manual'), pickBox = document.getElementById('pick'), form = document.getElementById('g'), pay = document.getElementById('pay');
@@ -657,6 +788,7 @@ async function viewGuest(code) {
     } else trackSearch(pickBox, (t) => { chosen = t; drawPick(); });
   };
   drawPick();
+  if (info?.votes_enabled) drawVotes(code);
   const choice = () => formules > 1 ? form.querySelector('input[name="prio"]:checked')?.value : (offerFree ? 'free' : '0');
   const sendBtn = document.getElementById('send');
   form.querySelectorAll('input[name="prio"]').forEach(r => r.onchange = () => { sendBtn.textContent = choice() === 'free' ? 'Envoyer au DJ' : 'Continuer vers le paiement'; });
@@ -700,7 +832,7 @@ async function viewGuest(code) {
         <button class="btn ghost" id="payx" type="button">Annuler</button>
         <p class="small" style="margin: 0">Débité seulement si le DJ accepte votre titre.</p>`;
       const elements = stripe.elements({ clientSecret: created.client_secret, appearance: { theme: 'night', variables: { colorPrimary: '#e30d24', fontFamily: 'Inter, system-ui, sans-serif' } } });
-      elements.create('payment', { layout: 'tabs' }).mount('#pe');
+      elements.create('payment', { layout: 'tabs', wallets: { applePay: 'auto', googlePay: 'auto' } }).mount('#pe');
       document.getElementById('payx').onclick = reset;
       document.getElementById('payb').onclick = async (ev2) => {
         const pb = ev2.currentTarget; pb.disabled = true;
@@ -725,6 +857,9 @@ async function viewDJ() {
   const pendingMat = new Set((mats || []).map(m => m.event_id));
   const archived = evs.filter(e => e.archived_at), live = evs.filter(e => !e.archived_at);
   const upcoming = live.filter(e => daysLeft(e.event_date) >= -1), past = live.filter(e => daysLeft(e.event_date) < -1);
+  // Prestation actée = devis signé (dans l'appli ou marqué signé à la main)
+  const acted = (e) => !!e.quote_signed_at || (e.quotes || []).some(q => q.status === 'signe');
+  const confirmed = upcoming.filter(acted), pending = upcoming.filter(e => !acted(e));
   const card = (e) => {
     const sent = e.event_sections.filter(s => s.status === 'envoye').length;
     const st = pendingMat.has(e.id) ? ['wait', 'Demande matériel'] : sent ? ['todo', `${sent} à valider`] : e.event_sections.every(s => s.status === 'valide') ? ['ok', 'Tout validé'] : ['wait', 'En cours'];
@@ -738,8 +873,9 @@ async function viewDJ() {
     <main class="main">
       <a class="btn" href="#/dj/new">${ic('plus', 18)} Créer un événement (devis)</a>
       <section class="card row" id="spo" style="gap: 12px; justify-content: space-between"><span class="small">Spotify : vérification…</span></section>
-      <h2 class="t">À venir (${upcoming.length})</h2>
-      ${upcoming.length ? `<ul class="list">${upcoming.map(card).join('')}</ul>` : '<p class="muted">Aucun événement à venir.</p>'}
+      ${confirmed.length ? `<h2 class="t">Prestations confirmées (${confirmed.length})</h2><ul class="list">${confirmed.map(card).join('')}</ul>` : ''}
+      ${pending.length ? `<h2 class="t" style="color: var(--doux)">Devis en attente de signature (${pending.length})</h2><ul class="list dim">${pending.map(card).join('')}</ul>` : ''}
+      ${!upcoming.length ? '<p class="muted">Aucun événement à venir.</p>' : ''}
       ${past.length ? `<h2 class="t">Passés</h2><ul class="list">${past.map(card).join('')}</ul>` : ''}
       <div class="grid2"><a class="btn ghost" href="#/dj/devis">${ic('doc', 18)} Registre des devis</a><a class="btn ghost" href="#/dj/archives">Archives (${archived.length})</a></div>
     </main>`);
@@ -831,6 +967,7 @@ async function viewDJEvent(id) {
       <div style="display: flex; flex-direction: column; gap: 12px"><div><label class="lbl" for="gf">Ouverture</label><input id="gf" class="fld" type="datetime-local" value="${local(ev.guests_open_from)}"></div><div><label class="lbl" for="gt">Fermeture</label><input id="gt" class="fld" type="datetime-local" value="${local(ev.guests_open_to)}"></div></div>
       <div><label class="lbl" for="gp">Règle</label><select id="gp" class="fld">${[['refus', 'Refus'], ['accord', 'Accord'], ['conditions', 'Accord sous conditions']].map(([v, l]) => `<option value="${v}"${ev.request_policy === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
       <div><label class="lbl" for="gc">Conditions</label><input id="gc" class="fld" value="${esc(ev.request_conditions)}"></div>
+      <label class="card switch" style="padding: 12px"><span><b>Votes des invités</b><br><span class="small">Les invités votent 👍 / 👎 pour les titres en attente ; les plus aimés remontent dans votre liste</span></span><input type="checkbox" id="gvote"${ev.votes_enabled !== false ? ' checked' : ''}></label>
       <label class="card switch" style="padding: 12px"><span><b>Demandes gratuites</b><br><span class="small">Une par téléphone. Vous pouvez toujours les refuser</span></span><input type="checkbox" id="gfree"${(ev.free_requests_enabled ?? ev.payments_enabled === false) ? ' checked' : ''}></label>
       <label class="card switch" style="padding: 12px"><span><b>Demandes payantes</b><br><span class="small">La carte de l’invité est réservée, débitée seulement si vous acceptez le titre</span></span><input type="checkbox" id="gpay"${ev.payments_enabled !== false ? ' checked' : ''}></label>
       <div class="grid2" id="gprices"${ev.payments_enabled === false ? ' style="display: none"' : ''}>
@@ -876,7 +1013,8 @@ async function viewDJEvent(id) {
     if (payOn && (!(ps >= 50) || !(pp >= 50))) return toast('Prix minimum : 0,50 €', true);
     upd({ guests_open_from: f ? new Date(f).toISOString() : null, guests_open_to: t ? new Date(t).toISOString() : null, request_policy: document.getElementById('gp').value, request_conditions: document.getElementById('gc').value.trim() || null,
       ...('payments_enabled' in ev ? { payments_enabled: payOn, ...(payOn ? { price_simple_cents: ps, price_priority_cents: pp } : {}) } : {}),
-      ...('free_requests_enabled' in ev ? { free_requests_enabled: document.getElementById('gfree').checked } : {}) }, 'Réglages invités enregistrés');
+      ...('free_requests_enabled' in ev ? { free_requests_enabled: document.getElementById('gfree').checked } : {}),
+      ...('votes_enabled' in ev ? { votes_enabled: document.getElementById('gvote').checked } : {}) }, 'Réglages invités enregistrés');
   };
 }
 
@@ -1173,7 +1311,7 @@ async function viewQuoteClient(token) {
       const box = document.getElementById('depbox');
       box.innerHTML = `<div class="row" style="justify-content: space-between"><b>Acompte – devis ${esc(q.number)}</b><b>${euro(created.amount_cents)}</b></div><div id="pe" style="min-height: 120px"></div><button class="btn" id="payb">Payer ${euro(created.amount_cents)}</button><span class="small">Paiement sécurisé par Stripe. Vendeur : BELANIM.FR.</span>`;
       const elements = stripe.elements({ clientSecret: created.client_secret, appearance: { theme: 'night', variables: { colorPrimary: '#e30d24', fontFamily: 'Inter, system-ui, sans-serif' } } });
-      elements.create('payment', { layout: 'tabs' }).mount('#pe');
+      elements.create('payment', { layout: 'tabs', wallets: { applePay: 'auto', googlePay: 'auto' } }).mount('#pe');
       document.getElementById('payb').onclick = async (ev2) => {
         const pb = ev2.currentTarget; pb.disabled = true;
         try { sessionStorage.setItem('myevent.dep', token); } catch (err) { /* stockage indisponible */ }
@@ -1190,13 +1328,32 @@ async function viewQuoteClient(token) {
 
 
 // ---------------------------------------------------------------- archives et suppression
+// Fenêtre de confirmation intégrée à la page (les fenêtres du navigateur peuvent être bloquées, surtout sur iPhone)
+function confirmBox({ title, text, word, button }) {
+  return new Promise((resolve) => {
+    const box = document.createElement('div');
+    box.className = 'modal';
+    box.innerHTML = `<div class="card modal-card" role="dialog" aria-modal="true" aria-labelledby="mtitle">
+      <b id="mtitle" class="t" style="font-size: 18px">${esc(title)}</b>
+      <p class="muted" style="font-size: 14px">${text}</p>
+      ${word ? `<label class="lbl" for="mword">Pour confirmer, tapez <b style="color: #fff">${esc(word)}</b></label><input id="mword" class="fld" autocomplete="off" autocapitalize="characters">` : ''}
+      <div class="grid2"><button type="button" class="btn ghost" id="mno">Annuler</button><button type="button" class="btn" id="myes"${word ? ' disabled' : ''}>${esc(button)}</button></div></div>`;
+    document.body.appendChild(box);
+    const yes = box.querySelector('#myes'), inp = box.querySelector('#mword');
+    if (inp) { inp.oninput = () => { yes.disabled = inp.value.trim().toUpperCase() !== word; }; setTimeout(() => inp.focus(), 50); }
+    const close = (v) => { box.remove(); resolve(v); };
+    box.querySelector('#mno').onclick = () => close(false);
+    yes.onclick = () => close(true);
+    box.onclick = (e) => { if (e.target === box) close(false); };
+  });
+}
 async function deleteEvent(ev) {
-  const ans = prompt(`Supprimer définitivement « ${ev.title} » ?\n\nTout sera effacé : fiche du client, échanges, demandes des invités et devis. Cette action est irréversible.\n\nPour confirmer, tapez SUPPRIMER :`);
-  if (ans === null) return;
-  if (ans.trim().toUpperCase() !== 'SUPPRIMER') return toast('Suppression annulée : le mot saisi ne correspond pas', true);
+  const ok = await confirmBox({ title: 'Supprimer définitivement ?', word: 'SUPPRIMER', button: 'Supprimer',
+    text: `« ${esc(ev.title)} » et tout ce qui s’y rattache (fiche du client, échanges, demandes des invités, devis) seront effacés. Cette action est irréversible.` });
+  if (!ok) return false;
   const { error } = await sb.from('events').delete().eq('id', ev.id);
-  if (error) return fail(error);
-  toast('Événement supprimé'); go('/dj');
+  if (error) { await confirmBox({ title: 'Suppression impossible', text: esc(error.message), button: 'Compris' }); return false; }
+  toast('Événement supprimé'); go('/dj'); return true;
 }
 async function viewDJArchives() {
   const { data: evs, error } = await sb.from('events').select('*, quotes(number,status,deposit_status,created_at)').not('archived_at', 'is', null).order('event_date', { ascending: false });
@@ -1209,7 +1366,7 @@ async function viewDJArchives() {
       : '<div class="card"><p class="muted">Aucun événement archivé.</p></div>'}
   </main>`);
   document.querySelectorAll('[data-res]').forEach(b => b.onclick = async () => { const { error: e } = await sb.from('events').update({ archived_at: null }).eq('id', b.dataset.res); if (e) return fail(e); toast('Événement restauré'); viewDJArchives(); });
-  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => deleteEvent(evs.find(e => e.id === b.dataset.del)).then(() => location.hash === '#/dj' ? null : viewDJArchives()));
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => deleteEvent(evs.find(e => e.id === b.dataset.del)));
 }
 async function viewQuoteRegister() {
   const { data: qs, error } = await sb.from('quotes').select('id,number,status,deposit_status,total_cents,signed_total_cents,created_at,data,events(id,title,event_date,archived_at)').order('number', { ascending: false });

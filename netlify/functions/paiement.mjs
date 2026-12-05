@@ -155,6 +155,19 @@ const actions = {
     await patch(`song_requests?id=eq.${r.id}`, { payment_status: 'debite', status: 'accepte' });
     return { ok: true };
   },
+  // ---- Apple Pay / Google Pay : état (et enregistrement si besoin) du domaine du site auprès de Stripe
+  async apple_pay(b) {
+    if (!okSite(b.site)) throw new Err(400, 'Domaine non autorisé');
+    const host = new URL(b.site).host;
+    let list = await stripe(`/payment_method_domains?domain_name=${encodeURIComponent(host)}`);
+    let d = list.data?.[0];
+    if (!d) d = await stripe('/payment_method_domains', { domain_name: host });
+    else if (d.apple_pay?.status !== 'active') d = await stripe(`/payment_method_domains/${d.id}/validate`, {});
+    const cfg = await stripe('/payment_method_configurations?is_default=true').catch(() => null);
+    const c = cfg?.data?.[0];
+    return { domain: d.domain_name, enabled: d.enabled, livemode: d.livemode, apple_pay: d.apple_pay, google_pay: d.google_pay,
+      config: c ? { apple_pay: c.apple_pay?.display_preference?.value, google_pay: c.google_pay?.display_preference?.value, card: c.card?.display_preference?.value } : null };
+  },
   // ---- Devis : envoi au client par e-mail (DJ)
   async devis_envoyer(b, req) {
     await requireDJ(req);
@@ -239,5 +252,5 @@ export default async (req) => {
   const fn = actions[b.action];
   if (!fn) return json(400, { error: 'Action inconnue' });
   try { return json(200, await fn(b, req)); }
-  catch (e) { console.error(e); return json(e.status || 500, { error: e.status ? e.message : 'Erreur, réessayez', ...(process.env.CONTEXT !== 'production' ? { detail: String(e.message).replace(/sb_secret_\w+|sk_(test|live)_\w+/g, '***').slice(0, 300) } : {}) }); }
+  catch (e) { console.error(e); return json(e.status || 500, { error: e.status ? e.message : 'Erreur, réessayez', ...(process.env.CONTEXT && process.env.CONTEXT !== 'production' ? { detail: String(e.message).replace(/sb_secret_\w+|sk_(test|live)_\w+/g, '***').slice(0, 300) } : {}) }); }
 };
