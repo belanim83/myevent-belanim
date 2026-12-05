@@ -636,7 +636,7 @@ async function viewGuest(code) {
         ${paid ? opt('0', 'Demande simple', 'Le DJ la place quand il peut', euros(info.price_simple_cents), !offerFree) + opt('1', 'Demande prioritaire', 'En tête de liste chez le DJ', euros(info.price_priority_cents), false) : ''}
       </fieldset>` : ''}
       ${free && freeUsed && paid ? '<p class="small" style="margin: 0">Vous avez déjà utilisé votre demande gratuite pour cette soirée.</p>' : ''}
-      ${formules ? `<label class="small row" style="gap: 8px; align-items: flex-start; cursor: pointer"><input type="checkbox" id="cgv" required style="margin-top: 3px"> <span>J’accepte les conditions des demandes ci-dessous, et notamment que le DJ peut refuser ma demande.</span></label>
+      ${formules ? `<label class="small row" style="gap: 8px; align-items: flex-start; cursor: pointer"><input type="checkbox" id="cgv" required style="margin-top: 3px"> <span>${paid ? 'J’accepte les conditions ci-dessous. Le DJ choisit les titres qu’il passe : <b>si votre demande payante est refusée, vous ne serez évidemment pas débité.</b>' : 'J’accepte les conditions ci-dessous : le DJ choisit les titres qu’il passe et peut refuser une demande.'}</span></label>
       <button class="btn" id="send">${offerFree ? 'Envoyer au DJ' : 'Continuer vers le paiement'}</button>
       ${conds}` : `<div class="card notice"><span>${free ? 'Vous avez déjà utilisé votre demande gratuite pour cette soirée. Merci !' : 'Les demandes ne sont pas ouvertes pour cette soirée.'}</span></div>`}
     </form>
