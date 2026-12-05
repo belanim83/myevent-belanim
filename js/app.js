@@ -294,7 +294,7 @@ function fieldHTML(f, v, ro, dj, locked) {
       inner = `<ol class="list">${list.map((m, i) => `<li class="card moment" data-moment="${i}">
           <div><label class="lbl" for="mh${i}">Heure</label><input id="mh${i}" class="fld" type="time" value="${esc(m.heure)}" data-mk="heure"${dis}></div>
           <div><label class="lbl" for="mm${i}">Moment</label><input id="mm${i}" class="fld" value="${esc(m.moment)}" placeholder="Ex. : entrée des mariés" data-mk="moment"${dis}></div>
-          <div class="full"><label class="lbl" for="mz${i}">Musique / notes</label><input id="mz${i}" class="fld" value="${esc(m.musique)}" placeholder="Titre – Artiste, consignes…" data-mk="musique"${dis}></div>
+          <div class="full"><label class="lbl" for="mz${i}">Musique / notes</label><input id="mz${i}" class="fld" value="${esc(m.musique)}" placeholder="${ro ? '' : 'Tapez un titre ou un artiste, ou une consigne…'}" autocomplete="off" data-mk="musique"${dis}></div>
           ${ro ? '' : `<div class="full row" style="justify-content: flex-end"><button type="button" class="icon-btn" data-mv="${i}" data-dir="-1" aria-label="Monter">${ic('up', 18)}</button><button type="button" class="icon-btn" data-mv="${i}" data-dir="1" aria-label="Descendre">${ic('down', 18)}</button><button type="button" class="icon-btn" data-del-m="${i}" aria-label="Supprimer ce moment">${ic('x', 18)}</button></div>`}
         </li>`).join('')}</ol>
         ${ro ? '' : `<button type="button" class="btn ghost" data-add-m>${ic('plus', 18)} Ajouter un moment</button>`}`;
@@ -350,6 +350,7 @@ async function viewSection(ev, sectionId, dj) {
     const sync = () => collect(form, def, draft);
     form.querySelectorAll('[data-add-song]').forEach(b => b.onclick = () => { sync(); (draft[b.dataset.addSong] ||= []).push(''); draw(); });
     form.querySelectorAll('[data-search-song]').forEach(box => trackSearch(box, (t) => { sync(); (draft[box.dataset.searchSong] ||= []).push(t.artist ? `${t.title} – ${t.artist}` : t.title); draw(); }, 'Rechercher un titre ou un artiste'));
+    form.querySelectorAll('[data-mk="musique"]:not([disabled])').forEach(suggestTracks);
     form.querySelectorAll('[data-del-song]').forEach(b => b.onclick = () => { sync(); draft[b.dataset.delSong].splice(+b.dataset.i, 1); draw(); });
     form.querySelectorAll('[data-add-m]').forEach(b => b.onclick = () => { sync(); (draft.moments ||= []).push({ heure: '', moment: '', musique: '' }); draw(); });
     form.querySelectorAll('[data-del-m]').forEach(b => b.onclick = () => { sync(); draft.moments.splice(+b.dataset.delM, 1); draw(); });
@@ -532,6 +533,38 @@ function trackSearch(box, onPick, placeholder = 'Titre, artiste ou lien Spotify'
     }, 350);
   });
   return inp;
+}
+
+// Suggestions Spotify sous un champ texte libre (ex. « Musique / notes » du déroulé) :
+// on peut choisir un titre proposé ou garder son texte (consigne, ambiance…).
+function suggestTracks(inp) {
+  const ul = document.createElement('ul');
+  ul.className = 'list suggest';
+  ul.setAttribute('aria-live', 'polite');
+  inp.after(ul);
+  let timer, seq = 0, results = [];
+  const hide = () => { seq++; clearTimeout(timer); ul.innerHTML = ''; };
+  inp.addEventListener('input', () => {
+    clearTimeout(timer);
+    const q = inp.value.trim();
+    if (q.length < 2) { ul.innerHTML = ''; return; }
+    timer = setTimeout(async () => {
+      const my = ++seq;
+      try {
+        const r = await fetch('/.netlify/functions/recherche?q=' + encodeURIComponent(q));
+        const j = await r.json();
+        if (my !== seq || document.activeElement !== inp) return;
+        if (!r.ok) throw new Error(j.error);
+        results = (j.results || []).slice(0, 5);
+        ul.innerHTML = results.map((t, i) => `<li><button type="button" class="card row" data-pick="${i}" style="width: 100%; gap: 10px; padding: 6px 8px; text-align: left; cursor: pointer; color: inherit; font: inherit">${trackLine(t)}</button></li>`).join('');
+        ul.querySelectorAll('[data-pick]').forEach(btn => {
+          btn.onmousedown = (e) => e.preventDefault(); // garde le clavier ouvert le temps du choix
+          btn.onclick = () => { const t = results[+btn.dataset.pick]; inp.value = t.artist ? `${t.title} – ${t.artist}` : t.title; hide(); };
+        });
+      } catch (e) { if (my === seq) ul.innerHTML = ''; }
+    }, 350);
+  });
+  inp.addEventListener('blur', () => setTimeout(hide, 250));
 }
 
 // Page publique des invités (sans compte)

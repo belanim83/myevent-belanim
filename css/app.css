@@ -101,3 +101,5 @@ select.fld { appearance: none; }
 .switch input[type=radio]::after { display: none; }
 .switch input[type=radio]:checked { border: 7px solid var(--rouge); background: #fff; }
 .switch:has(input[type=radio]:checked) { border-color: var(--rouge); }
+.suggest:not(:empty) { margin-top: 6px; }
+.suggest img, .suggest .card > span:first-child { width: 36px !important; height: 36px !important; }
