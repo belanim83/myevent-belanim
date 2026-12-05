@@ -2,6 +2,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, STRIPE_PK } from './config.js';
 import { SECTIONS, SECTION_BY_ID, STATUS, isFilled, sectionProgress } from './fields.js';
+import { DJ, CATALOGUE, EVENT_TYPES, SOURCES, CIVILITES, NOTES, CGV, newQuoteData, withComputed, quoteTotal, quoteLines, hoursBetween, euro, frDate, objet, quoteName, quoteDocument } from './devis.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 const $app = document.getElementById('app');
@@ -100,6 +101,7 @@ const isDJ = () => S.profile?.role === 'dj';
 // ---------------------------------------------------------------- routeur
 const routes = [
   [/^\/i\/([A-Za-z0-9]+)$/, viewGuest, 'public'],
+  [/^\/devis\/([a-f0-9]{20,64})$/, viewQuoteClient, 'public'],
   [/^\/login$/, viewLogin, 'public'],
   [/^\/code$/, viewCode, 'client0'],
   [/^\/evenements$/, viewMyEvents, 'client'],
@@ -117,6 +119,9 @@ const routes = [
   [/^\/dj\/e\/([\w-]+)\/echanges$/, async (id) => viewMessages(await getEvent(id), true), 'dj'],
   [/^\/dj\/e\/([\w-]+)\/documents$/, async (id) => viewDocuments(await getEvent(id), true), 'dj'],
   [/^\/dj\/e\/([\w-]+)\/invites$/, async (id) => viewGuestsInfo(await getEvent(id), true), 'dj'],
+  [/^\/dj\/e\/([\w-]+)\/devis(?:\/(\d))?$/, viewQuoteEditor, 'dj'],
+  [/^\/dj\/archives$/, viewDJArchives, 'dj'],
+  [/^\/dj\/devis$/, viewQuoteRegister, 'dj'],
 ];
 async function getEvent(id) {
   const { data, error } = await sb.from('events').select('*').eq('id', id).single();
@@ -714,26 +719,29 @@ async function viewGuest(code) {
 
 // ---------------------------------------------------------------- espace DJ
 async function viewDJ() {
-  const { data: evs, error } = await sb.from('events').select('*, event_sections(section,status)').order('event_date');
+  const { data: evs, error } = await sb.from('events').select('*, event_sections(section,status), quotes(status,deposit_status,created_at)').order('event_date');
   if (error) throw error;
   const { data: mats } = await sb.from('material_requests').select('event_id').eq('status', 'en_attente');
   const pendingMat = new Set((mats || []).map(m => m.event_id));
-  const upcoming = evs.filter(e => daysLeft(e.event_date) >= -1), past = evs.filter(e => daysLeft(e.event_date) < -1);
+  const archived = evs.filter(e => e.archived_at), live = evs.filter(e => !e.archived_at);
+  const upcoming = live.filter(e => daysLeft(e.event_date) >= -1), past = live.filter(e => daysLeft(e.event_date) < -1);
   const card = (e) => {
     const sent = e.event_sections.filter(s => s.status === 'envoye').length;
     const st = pendingMat.has(e.id) ? ['wait', 'Demande matériel'] : sent ? ['todo', `${sent} à valider`] : e.event_sections.every(s => s.status === 'valide') ? ['ok', 'Tout validé'] : ['wait', 'En cours'];
     return `<li><a class="card" href="#/dj/e/${e.id}" style="display: flex; flex-direction: column; gap: 6px; text-decoration: none">
       <span class="row" style="justify-content: space-between"><b style="font-size: 16px">${esc(e.title)}</b><span class="badge ${st[0]}">${st[1]}</span></span>
       <span class="small">${esc(e.event_type)} · ${fmtShort(e.event_date)} · ${jLabel(daysLeft(e.event_date))}</span>
+      ${e.quotes?.length ? `<span>${quoteBadge([...e.quotes].sort((a, b) => b.created_at.localeCompare(a.created_at))[0])}</span>` : ''}
       <span class="small" style="color: var(--or)">${e.client_user_id ? 'Client connecté' : 'Client pas encore connecté'} · code ${esc(e.access_code)}</span></a></li>`;
   };
   render(`<header class="top" style="justify-content: space-between"><div><div class="small">Espace DJ</div>${wordmark()}</div><button class="back" id="lo" aria-label="Se déconnecter">${ic('out')}</button></header>
     <main class="main">
-      <a class="btn" href="#/dj/new">${ic('plus', 18)} Créer un événement</a>
+      <a class="btn" href="#/dj/new">${ic('plus', 18)} Créer un événement (devis)</a>
       <section class="card row" id="spo" style="gap: 12px; justify-content: space-between"><span class="small">Spotify : vérification…</span></section>
       <h2 class="t">À venir (${upcoming.length})</h2>
       ${upcoming.length ? `<ul class="list">${upcoming.map(card).join('')}</ul>` : '<p class="muted">Aucun événement à venir.</p>'}
       ${past.length ? `<h2 class="t">Passés</h2><ul class="list">${past.map(card).join('')}</ul>` : ''}
+      <div class="grid2"><a class="btn ghost" href="#/dj/devis">${ic('doc', 18)} Registre des devis</a><a class="btn ghost" href="#/dj/archives">Archives (${archived.length})</a></div>
     </main>`);
   document.getElementById('lo').onclick = logout;
   drawSpotifyCard(document.getElementById('spo'));
@@ -783,32 +791,12 @@ async function viewSpotifyReturn(query) {
   go('/dj');
 }
 
-function viewDJNew() {
-  render(`${top('Nouvel événement', '/dj')}<main class="main">
-    <form id="f" style="display: flex; flex-direction: column; gap: 14px">
-      <div><label class="lbl" for="ti">Nom de l’événement (affiché au client)</label><input id="ti" class="fld" required placeholder="Ex. : Julie & Thomas"></div>
-      <div><label class="lbl" for="ty">Type</label><select id="ty" class="fld">${['Mariage', 'Anniversaire', 'Soirée d’entreprise', 'Soirée privée', 'Autre'].map(t => `<option>${t}</option>`).join('')}</select></div>
-      <div><label class="lbl" for="da">Date</label><input id="da" class="fld" type="date" required></div>
-      <div><label class="lbl" for="ve">Lieu</label><input id="ve" class="fld"></div>
-      <div><label class="lbl" for="em">E-mail du client</label><input id="em" class="fld" type="email"></div>
-      <button class="btn">Créer et générer les codes</button>
-    </form></main>`);
-  document.getElementById('f').onsubmit = async (e) => {
-    e.preventDefault();
-    const { data, error } = await sb.from('events').insert({
-      title: document.getElementById('ti').value.trim(), event_type: document.getElementById('ty').value,
-      event_date: document.getElementById('da').value, venue: document.getElementById('ve').value.trim() || null,
-      client_email: document.getElementById('em').value.trim() || null,
-    }).select().single();
-    if (error) return fail(error);
-    toast('Événement créé'); go(`/dj/e/${data.id}`);
-  };
-}
 
 async function viewDJEvent(id) {
   const ev = await getEvent(id);
   const secs = await loadSections(ev.id);
   const { data: mats } = await sb.from('material_requests').select('*').eq('event_id', ev.id).order('created_at', { ascending: false });
+  const quote = await latestQuote(ev.id).catch(() => null);
   const invite = `Bonjour,\n\nVotre espace My Event by BELANIM.FR est prêt pour préparer votre ${ev.event_type.toLowerCase()} du ${fmtShort(ev.event_date)}.\n\n1. Rendez-vous sur ${SITE}\n2. Connectez-vous avec votre e-mail${ev.client_email ? ' (' + ev.client_email + ')' : ''}\n3. Saisissez votre code d’accès : ${ev.access_code}\n\nÀ très vite !\nBELANIM.FR`;
   const local = (d) => d ? new Date(new Date(d).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
   render(`${top(esc(ev.title), '/dj')}<main class="main">
@@ -833,6 +821,7 @@ async function viewDJEvent(id) {
     <ul class="list">${SECTIONS.map(s => { const p = sectionProgress(s.id, secs[s.id]?.data); return `<li><a class="card row" href="#/dj/e/${ev.id}/s/${s.id}" style="text-decoration: none; gap: 12px">${ic(s.icon, 22, 'var(--rouge)')}<span style="flex: 1"><b>${s.title}</b><br><span class="small">${p.filled}/${p.n} renseigné${p.filled > 1 ? 's' : ''}</span></span>${badge(secs[s.id]?.status || 'a_remplir')}</a></li>`; }).join('')}</ul>
     <div class="grid2"><a class="btn ghost" href="#/dj/e/${ev.id}/echanges">${ic('chat', 18)} Échanges</a><a class="btn ghost" href="#/dj/e/${ev.id}/invites">${ic('qr', 18)} Invités</a></div>
     <h2 class="t">Devis et matériel</h2>
+    <a class="card row" href="#/dj/e/${ev.id}/devis${quote ? '/4' : ''}" style="text-decoration: none; gap: 12px">${ic('doc', 22, 'var(--rouge)')}<span style="flex: 1"><b>${quote ? 'Devis N° ' + esc(quote.number) : 'Créer le devis'}</b><br><span class="small">${quote ? euro(quote.signed_total_cents ?? quote.total_cents) : 'Infos essentielles, client, technique, envoi'}</span></span>${quoteBadge(quote)}</a>
     <label class="card switch"><span><b>Devis signé</b><br><span class="small">${ev.quote_signed_at ? 'Signé le ' + fmtDT(ev.quote_signed_at) : 'Verrouille automatiquement le matériel'}</span></span><input type="checkbox" id="signed"${ev.quote_signed_at ? ' checked' : ''}></label>
     <label class="card switch"><span><b>Matériel verrouillé</b><br><span class="small">Le client ne peut plus modifier le matériel</span></span><input type="checkbox" id="mlock"${ev.material_locked ? ' checked' : ''}></label>
     ${mats?.length ? `<ul class="list">${mats.map(m => `<li class="card" style="display: flex; flex-direction: column; gap: 8px; border-color: ${m.status === 'en_attente' ? 'var(--or)' : 'var(--bord)'}"><b>Demande de modification</b><span style="font-size: 14px">${esc(m.body)}</span><span class="small">${fmtDT(m.created_at)}</span>
@@ -850,7 +839,19 @@ async function viewDJEvent(id) {
       </div>
       <button class="btn ghost">Enregistrer</button>
     </form>
+    <h2 class="t">Archiver ou supprimer</h2>
+    <section class="card" style="display: flex; flex-direction: column; gap: 10px">
+      ${ev.archived_at ? `<span class="small">Archivé le ${fmtDT(ev.archived_at)}.</span><button class="btn ghost" id="unarch">Restaurer l’événement</button>`
+        : `<span class="small">L’archive retire l’événement de vos listes sans rien effacer (fiche, échanges, devis). Vous pouvez le restaurer à tout moment.</span><button class="btn ghost" id="arch">Archiver l’événement</button>`}
+      ${quote && (quote.status === 'signe' || quote.deposit_status === 'paye' || quote.deposit_status === 'virement')
+        ? '<span class="small" style="color: var(--or)">Devis signé ou acompte reçu : cet événement ne peut pas être supprimé, seulement archivé (trace de la vente).</span>'
+        : `<button class="btn ghost" id="del" style="border-color: var(--rouge); color: var(--rouge-clair)">Supprimer définitivement</button>`}
+    </section>
   </main>`);
+  const archBtn = document.getElementById('arch'), unarch = document.getElementById('unarch'), del = document.getElementById('del');
+  if (archBtn) archBtn.onclick = async () => { const { error } = await sb.from('events').update({ archived_at: new Date().toISOString() }).eq('id', ev.id); if (error) return fail(error); toast('Événement archivé'); go('/dj'); };
+  if (unarch) unarch.onclick = async () => { const { error } = await sb.from('events').update({ archived_at: null }).eq('id', ev.id); if (error) return fail(error); toast('Événement restauré'); viewDJEvent(id); };
+  if (del) del.onclick = () => deleteEvent(ev);
   document.getElementById('cpinv').onclick = () => navigator.clipboard.writeText(invite).then(() => toast('Message copié : collez-le dans un e-mail ou un SMS'));
   const upd = async (patch, msg) => { const { error } = await sb.from('events').update(patch).eq('id', ev.id); if (error) return fail(error); toast(msg); viewDJEvent(id); };
   document.getElementById('info').onsubmit = (e) => {
@@ -877,6 +878,357 @@ async function viewDJEvent(id) {
       ...('payments_enabled' in ev ? { payments_enabled: payOn, ...(payOn ? { price_simple_cents: ps, price_priority_cents: pp } : {}) } : {}),
       ...('free_requests_enabled' in ev ? { free_requests_enabled: document.getElementById('gfree').checked } : {}) }, 'Réglages invités enregistrés');
   };
+}
+
+
+// ---------------------------------------------------------------- devis (espace DJ)
+const QST = { brouillon: ['wait', 'Devis brouillon'], envoye: ['todo', 'Devis envoyé'], signe: ['ok', 'Devis signé'], refuse: ['todo', 'Devis refusé'] };
+const DEP = { aucun: '', en_cours: 'Acompte en cours', paye: 'Acompte payé (carte)', virement: 'Acompte reçu (virement)' };
+const quoteBadge = (q) => q ? `<span class="badge ${q.deposit_status === 'paye' || q.deposit_status === 'virement' ? 'ok' : QST[q.status][0]}">${q.deposit_status === 'paye' || q.deposit_status === 'virement' ? 'Acompte reçu' : QST[q.status][1]}</span>` : '';
+async function latestQuote(eventId) {
+  const { data, error } = await sb.from('quotes').select('*').eq('event_id', eventId).order('created_at', { ascending: false }).limit(1);
+  if (error) throw error;
+  return data?.[0] || null;
+}
+async function createQuote(ev, data) {
+  const { data: number, error: e1 } = await sb.rpc('next_quote_number');
+  if (e1) throw e1;
+  const d = data || newQuoteData(ev);
+  const { data: q, error } = await sb.from('quotes').insert({ event_id: ev.id, number, data: withComputed(d), total_cents: quoteTotal(d) }).select().single();
+  if (error) throw error;
+  return q;
+}
+
+// Fiche « l'essentiel » (étape 1), partagée entre la création et la modification
+const essFields = (e) => `
+  <div><label class="lbl" for="q_ty">Type d’événement</label><select id="q_ty" class="fld">${EVENT_TYPES.map(t => `<option${t === e.type ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+  <div><label class="lbl" for="q_da">Date de l’événement</label><input id="q_da" class="fld" type="date" required value="${esc(e.date)}"></div>
+  <div><label class="lbl" for="q_li">Lieu (nom de la salle, ville)</label><input id="q_li" class="fld" required value="${esc(e.lieu)}" placeholder="Ex. : Trets – Le Mas des Auréliens"></div>
+  <div class="grid2"><div><label class="lbl" for="q_de">Début de prestation</label><input id="q_de" class="fld" type="time" value="${esc(e.debut)}"></div><div><label class="lbl" for="q_fi">Fin de prestation</label><input id="q_fi" class="fld" type="time" value="${esc(e.fin)}"></div></div>
+  <p class="small" id="q_h" style="margin: -6px 0 0"></p>
+  <div class="grid2"><div><label class="lbl" for="q_pu">Public (moins de… personnes)</label><input id="q_pu" class="fld" type="number" min="1" inputmode="numeric" value="${esc(e.public)}"></div>
+    <div><label class="lbl" for="q_io">Installation</label><select id="q_io" class="fld">${['intérieur', 'extérieur'].map(v => `<option${v === e.interieur ? ' selected' : ''}>${v}</option>`).join('')}</select></div></div>
+  <div><label class="lbl" for="q_so">Origine de la demande</label><select id="q_so" class="fld">${SOURCES.map(v => `<option${v === e.source ? ' selected' : ''}>${v}</option>`).join('')}</select></div>`;
+function readEss(e) {
+  const v = (id) => document.getElementById(id).value;
+  Object.assign(e, { type: v('q_ty'), date: v('q_da'), lieu: v('q_li').trim(), debut: v('q_de'), fin: v('q_fi'), public: Number(v('q_pu')) || '', interieur: v('q_io'), source: v('q_so') });
+}
+function bindHours() {
+  const upd = () => { const h = hoursBetween(document.getElementById('q_de').value, document.getElementById('q_fi').value); document.getElementById('q_h').textContent = h ? `Durée de prestation : ${String(h).replace('.', ',')} h` : ''; };
+  document.getElementById('q_de').oninput = upd; document.getElementById('q_fi').oninput = upd; upd();
+}
+
+// « Créer un événement » : l'événement est créé en brouillon (aucun e-mail au client) avec son devis
+function viewDJNew() {
+  const d = newQuoteData(null);
+  render(`${top('Nouveau devis', '/dj')}<main class="main">
+    <div class="steps"><a class="on">1. L’essentiel</a><a>2. Client</a><a>3. Technique</a><a>4. Envoi</a></div>
+    <p class="muted">L’événement est créé en <b style="color: #fff">brouillon</b> : rien n’est envoyé au client tant que vous n’envoyez pas le devis.</p>
+    <form id="f" style="display: flex; flex-direction: column; gap: 14px">${essFields(d.essentiel)}<button class="btn">Suivant : le client</button></form></main>`);
+  bindHours();
+  document.getElementById('f').onsubmit = async (e) => {
+    e.preventDefault();
+    readEss(d.essentiel);
+    const b = e.submitter; if (b) b.disabled = true;
+    try {
+      const { data: ev, error } = await sb.from('events').insert({ title: `${d.essentiel.type} du ${frDate(d.essentiel.date)}`, event_type: d.essentiel.type, event_date: d.essentiel.date, venue: d.essentiel.lieu || null }).select().single();
+      if (error) throw error;
+      const q = await createQuote(ev, d);
+      toast(`Devis N° ${q.number} créé`); go(`/dj/e/${ev.id}/devis/2`);
+    } catch (err) { fail(err); if (b) b.disabled = false; }
+  };
+}
+
+async function viewQuoteEditor(id, stepArg) {
+  const ev = await getEvent(id);
+  let q = await latestQuote(ev.id);
+  if (!q) q = await createQuote(ev);
+  const d = structuredClone(q.data);
+  // compléter un devis enregistré avec une ancienne version du catalogue
+  const ref = newQuoteData(ev);
+  for (const k of ['essentiel', 'client']) d[k] = { ...ref[k], ...(d[k] || {}) };
+  for (const l of ref.lines) if (!d.lines?.find(x => x.id === l.id)) (d.lines ||= []).push({ ...l, on: false });
+  for (const n of ref.notes) if (!d.notes?.find(x => x.id === n.id)) (d.notes ||= []).push(n);
+  d.deposit_pct ??= 30;
+  const locked = q.status === 'signe';
+  let step = locked ? 4 : Math.min(Math.max(Number(stepArg) || 1, 1), 4);
+  const base = `/dj/e/${ev.id}/devis`;
+
+  const save = async () => {
+    if (locked) return true;
+    const patch = { data: withComputed(d), total_cents: quoteTotal(d), updated_at: new Date().toISOString() };
+    const { data: nq, error } = await sb.from('quotes').update(patch).eq('id', q.id).select().single();
+    if (error) { fail(error); return false; }
+    q = nq;
+    const c = d.client, e = d.essentiel;
+    await sb.from('events').update({ title: c.noms || ev.title, event_type: e.type, event_date: e.date || ev.event_date, venue: e.lieu || null, client_email: c.email || ev.client_email || null }).eq('id', ev.id);
+    return true;
+  };
+  const readStep = () => {
+    if (step === 1) readEss(d.essentiel);
+    if (step === 2) { const c = d.client; for (const k of Object.keys(c)) { const el = document.getElementById('c_' + k); if (el) c[k] = el.value.trim(); } }
+    if (step === 3) {
+      for (const l of d.lines) {
+        const g = (k) => document.querySelector(`[data-l="${l.id}"][data-k="${k}"]`);
+        l.on = g('on').checked; l.offert = g('offert')?.checked || false;
+        const kind = document.querySelector(`[data-l="${l.id}"][data-k="kind"]:checked`)?.value;
+        if (kind) { l.option = kind !== 'inclus'; l.preselect = kind === 'retirable'; }
+        if (g('pu')) l.pu = parseFloat(String(g('pu').value).replace(',', '.')) || 0;
+        if (g('qty')) l.qty = parseFloat(String(g('qty').value).replace(',', '.')) || 0;
+        if (l.id === 'dj') { l.mode = document.querySelector('[data-l="dj"][data-k="mode"]:checked')?.value || 'horaire'; l.forfait = parseFloat(String(g('forfait').value).replace(',', '.')) || 0; }
+      }
+      for (const n of d.notes) n.on = document.querySelector(`[data-n="${n.id}"]`).checked;
+      d.note_libre = document.getElementById('q_nl').value.trim();
+      d.deposit_pct = Math.min(100, Math.max(0, Number(document.getElementById('q_dp').value) || 30));
+    }
+  };
+  const goStep = async (n) => { if (!locked) { readStep(); if (!(await save())) return; } step = n; history.replaceState(null, '', `#${base}/${n}`); draw(); window.scrollTo(0, 0); };
+
+  const stepHTML = () => {
+    if (step === 1) return `<form id="sf" style="display: flex; flex-direction: column; gap: 14px">${essFields(d.essentiel)}<button class="btn">Suivant : le client</button></form>`;
+    if (step === 2) {
+      const c = d.client, f = (k, label, type = 'text', extra = '') => `<div><label class="lbl" for="c_${k}">${label}</label><input id="c_${k}" class="fld" type="${type}" value="${esc(c[k])}"${extra}></div>`;
+      const sel = (k, label, opts) => `<div><label class="lbl" for="c_${k}">${label}</label><select id="c_${k}" class="fld">${opts.map(o => `<option${o === c[k] ? ' selected' : ''}>${o}</option>`).join('')}</select></div>`;
+      return `<form id="sf" style="display: flex; flex-direction: column; gap: 14px">
+        ${sel('civilite', 'Formule de politesse', CIVILITES)}
+        ${f('noms', 'À l’attention de (noms complets)', 'text', ' required placeholder="Ex. : Gilles Marré et Valérie Fiorino"')}
+        <div class="grid2">${sel('dest_civilite', 'Destinataire', ['Madame', 'Monsieur'])}${f('dest_nom', 'Nom du destinataire', 'text', ' placeholder="Ex. : Valérie Fiorino"')}</div>
+        <div class="grid2">${f('tel', 'Téléphone', 'tel', ' inputmode="tel"')}${f('email', 'E-mail', 'email', ' required')}</div>
+        ${f('adresse', 'Adresse')}${f('cp_ville', 'Code postal et ville')}
+        ${f('siret', 'SIRET (si professionnel)', 'text', ' inputmode="numeric"')}
+        <div class="grid2"><button type="button" class="btn ghost" data-go="1">Précédent</button><button class="btn">Suivant</button></div></form>`;
+    }
+    if (step === 3) {
+      const lineCard = (l) => {
+        const k = (x) => `data-l="${l.id}" data-k="${x}"`;
+        const isDj = l.id === 'dj';
+        return `<li class="card qline">
+          <label class="switch" style="min-height: 0"><span><b>${esc(CATALOGUE.find(c => c.id === l.id)?.label || l.label)}</b>${l.inclus ? ' <span class="badge ok">inclus</span>' : l.option ? ` <span class="badge wait">${l.preselect ? 'retirable' : 'option'}</span>` : ''}</span><input type="checkbox" ${k('on')}${l.on ? ' checked' : ''}></label>
+          ${isDj ? `<div class="chips"><label class="chip"><input type="radio" name="djm" ${k('mode')} value="horaire"${l.mode !== 'forfait' ? ' checked' : ''}>Forfait horaire</label><label class="chip"><input type="radio" name="djm" ${k('mode')} value="forfait"${l.mode === 'forfait' ? ' checked' : ''}>Forfait total</label></div>
+            <div class="grid2"><div><label class="lbl">Tarif horaire (€/h)</label><input class="fld" ${k('pu')} inputmode="decimal" value="${l.pu}"></div><div><label class="lbl">Forfait total (€)</label><input class="fld" ${k('forfait')} inputmode="decimal" value="${l.forfait ?? ''}"></div></div>
+            <span class="small">Heures calculées d’après les horaires : ${String(hoursBetween(d.essentiel.debut, d.essentiel.fin)).replace('.', ',')} h</span>`
+          : l.inclus ? '<span class="small">Affiché « Inclus » sur le devis, sans montant.</span>' : `<div class="grid2"><div><label class="lbl">Prix unitaire (€)</label><input class="fld" ${k('pu')} inputmode="decimal" value="${l.pu}"></div>${l.option ? '<div></div>' : `<div><label class="lbl">Quantité</label><input class="fld" ${k('qty')} inputmode="decimal" value="${l.qty}"></div>`}</div>`}
+          ${isDj || l.inclus ? '' : `<div class="chips">${[['inclus', 'Inclus'], ['option', 'Option (le client coche)'], ['retirable', 'Inclus, retirable par le client']].map(([v, t]) => `<label class="chip" style="min-height: 34px; font-size: 12px"><input type="radio" name="kind_${l.id}" ${k('kind')} value="${v}"${(l.option ? (l.preselect ? 'retirable' : 'option') : 'inclus') === v ? ' checked' : ''}>${t}</label>`).join('')}</div>
+            <label class="small row" style="gap: 6px; cursor: pointer"><input type="checkbox" ${k('offert')}${l.offert ? ' checked' : ''}> Offert (valeur affichée, non facturée)</label>`}
+        </li>`;
+      };
+      return `<form id="sf" style="display: flex; flex-direction: column; gap: 14px">
+        <p class="muted">Cochez ce qui est inclus. Les textes du devis se remplissent avec la date, les horaires et le public.</p>
+        <ul class="list">${d.lines.map(lineCard).join('')}</ul>
+        <h2 class="t">Observations</h2>
+        <ul class="list">${d.notes.map(n => { const t = NOTES.find(x => x.id === n.id); return t ? `<li><label class="card row" style="gap: 10px; align-items: flex-start; cursor: pointer; font-size: 13px"><input type="checkbox" data-n="${n.id}"${n.on ? ' checked' : ''}${t.fixed ? ' disabled' : ''} style="margin-top: 3px"><span>${esc(t.text)}</span></label></li>` : ''; }).join('')}</ul>
+        <div><label class="lbl" for="q_nl">Observation libre (facultatif)</label><textarea id="q_nl" class="fld">${esc(d.note_libre)}</textarea></div>
+        <div><label class="lbl" for="q_dp">Acompte à la signature (%)</label><input id="q_dp" class="fld" type="number" min="0" max="100" value="${d.deposit_pct}"></div>
+        <div class="card total-bar"><span>Total</span><span id="q_tot">${euro(quoteTotal(d))}</span></div>
+        <div class="grid2"><button type="button" class="btn ghost" data-go="2">Précédent</button><button class="btn">Aperçu et envoi</button></div></form>`;
+    }
+    // étape 4 : aperçu et envoi
+    const link = `${SITE}/#/devis/${q.public_token}`;
+    const dep = q.deposit_status;
+    return `
+      <section class="card" style="display: flex; flex-direction: column; gap: 8px">
+        <span class="row" style="justify-content: space-between"><b>${esc(quoteName(q.number, d))}</b>${quoteBadge(q)}</span>
+        <span class="small">Total : <b style="color: #fff">${euro(q.signed_total_cents ?? quoteTotal(d))}</b>${q.status === 'signe' ? ` · signé le ${fmtDT(q.signed_at)} par ${esc(q.signed_by)} (${q.sign_method === 'pdf' ? 'PDF' : 'dans l’appli'})` : q.sent_at ? ` · envoyé le ${fmtDT(q.sent_at)}` : ''}</span>
+        ${q.status === 'signe' ? `<span class="small">Acompte : <b style="color: ${dep === 'paye' || dep === 'virement' ? '#fff' : 'var(--or)'}">${q.deposit_cents != null ? euro(q.deposit_cents) : ''} · ${DEP[dep] || 'pas encore reçu'}</b></span>` : ''}
+      </section>
+      ${q.status !== 'signe' ? `<button class="btn" id="send">${ic('send', 18)} ${q.status === 'envoye' ? 'Renvoyer le devis au client' : 'Envoyer le devis au client'}</button>
+        <span class="small">E-mail à <b style="color: #fff">${esc(d.client.email || '— adresse manquante —')}</b> avec le lien pour consulter, choisir les options, signer et régler l’acompte.</span>` : ''}
+      <div class="grid2"><button class="btn ghost" id="pdf">Imprimer / PDF</button><button class="btn ghost" id="cplink">Copier le lien client</button></div>
+      ${q.status === 'envoye' ? `<details class="card"><summary style="cursor: pointer; font-weight: 600">Le client a signé le PDF ?</summary>
+        <form id="pdfsign" style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px">
+          <div><label class="lbl" for="ps_n">Signé par</label><input id="ps_n" class="fld" required value="${esc(d.client.dest_nom || d.client.noms)}"></div>
+          ${quoteLines(d).filter(l => l.option).map(l => `<label class="small row" style="gap: 8px"><input type="checkbox" data-po="${l.id}"${l.preselect ? ' checked' : ''}> Option retenue : ${esc(l.label)} (+ ${euro(l.amount)})</label>`).join('')}
+          <label class="small row" style="gap: 8px"><input type="checkbox" id="ps_ph"> Autorisation photo cochée</label>
+          <button class="btn ghost">Enregistrer la signature</button></form></details>` : ''}
+      ${q.status === 'signe' && dep !== 'paye' && dep !== 'virement' ? `<button class="btn ghost" id="depv">Acompte reçu par virement / chèque</button>` : ''}
+      ${!locked ? `<button type="button" class="btn ghost" data-go="3">Modifier le devis</button>` : `<p class="small">Devis signé : il n’est plus modifiable. Pour un changement, faites un devis modifié.</p>`}
+      <h2 class="t">Aperçu</h2>
+      ${quoteDocument(q.status === 'signe' ? q : { ...q, data: d }, CGV)}
+      <input type="hidden" id="qlink" value="${esc(link)}">`;
+  };
+
+  const draw = () => {
+    render(`${top('Devis ' + esc(q.number), `/dj/e/${ev.id}`)}<main class="main">
+      ${locked ? '' : `<nav class="steps" aria-label="Étapes du devis">${['1. L’essentiel', '2. Client', '3. Technique', '4. Envoi'].map((t, i) => `<a href="#${base}/${i + 1}" data-go="${i + 1}" class="${step === i + 1 ? 'on' : ''}">${t}</a>`).join('')}</nav>`}
+      ${stepHTML()}
+    </main>`);
+    document.querySelectorAll('[data-go]').forEach(a => a.onclick = (e) => { e.preventDefault(); goStep(Number(a.dataset.go)); });
+    const sf = document.getElementById('sf');
+    if (sf) sf.onsubmit = (e) => { e.preventDefault(); goStep(step + 1); };
+    if (step === 1) bindHours();
+    if (step === 3) sf.oninput = sf.onchange = () => { readStep(); document.getElementById('q_tot').textContent = euro(quoteTotal(d)); };
+    if (step === 4) bindSend();
+  };
+
+  const bindSend = () => {
+    const link = document.getElementById('qlink').value;
+    document.getElementById('pdf').onclick = () => window.print();
+    document.getElementById('cplink').onclick = () => navigator.clipboard.writeText(link).then(() => toast('Lien du devis copié'));
+    const send = document.getElementById('send');
+    if (send) send.onclick = async () => {
+      if (!d.client.email) return toast('Ajoutez l’e-mail du client (étape 2)', true);
+      if (!confirm(`Envoyer le devis N° ${q.number} à ${d.client.email} ?`)) return;
+      send.disabled = true;
+      try {
+        const { data: { session } } = await sb.auth.getSession();
+        const r = await fetch('/.netlify/functions/paiement', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session?.access_token }, body: JSON.stringify({ action: 'devis_envoyer', quote_id: q.id, site: SITE }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || 'Envoi impossible');
+        if (j.fallback) {
+          // Envoi automatique pas encore réglé : on ouvre la messagerie avec le message prêt
+          await sb.from('quotes').update({ status: 'envoye', sent_at: new Date().toISOString() }).eq('id', q.id);
+          location.href = `mailto:${encodeURIComponent(d.client.email)}?subject=${encodeURIComponent(j.subject)}&body=${encodeURIComponent(j.text)}`;
+          toast('Votre messagerie s’ouvre avec le message prêt');
+        } else toast('Devis envoyé au client');
+        q = await latestQuote(ev.id); draw();
+      } catch (err) { fail(err); send.disabled = false; }
+    };
+    const ps = document.getElementById('pdfsign');
+    if (ps) ps.onsubmit = async (e) => {
+      e.preventDefault();
+      const opts = [...ps.querySelectorAll('[data-po]:checked')].map(x => x.dataset.po);
+      const tot = quoteTotal(d, opts);
+      const { error } = await sb.from('quotes').update({ status: 'signe', sign_method: 'pdf', signed_at: new Date().toISOString(), signed_by: document.getElementById('ps_n').value.trim(),
+        client_choices: { options: opts, photo: document.getElementById('ps_ph').checked, cgv: true }, signed_total_cents: tot, deposit_cents: Math.round(tot * (d.deposit_pct ?? 30) / 100) }).eq('id', q.id);
+      if (error) return fail(error);
+      await sb.from('events').update({ quote_signed_at: new Date().toISOString() }).eq('id', ev.id).is('quote_signed_at', null);
+      toast('Signature enregistrée : matériel verrouillé'); viewQuoteEditor(id, 4);
+    };
+    const dv = document.getElementById('depv');
+    if (dv) dv.onclick = async () => {
+      if (!confirm('Confirmer la réception de l’acompte ?')) return;
+      const { error } = await sb.from('quotes').update({ deposit_status: 'virement', deposit_paid_at: new Date().toISOString() }).eq('id', q.id);
+      if (error) return fail(error);
+      toast('Acompte enregistré : date réservée'); viewQuoteEditor(id, 4);
+    };
+  };
+  draw();
+}
+
+// ---------------------------------------------------------------- devis (page client, sans compte)
+async function viewQuoteClient(token) {
+  const { data: q, error } = await sb.rpc('quote_public', { p_token: token });
+  if (error) {
+    render(`<main class="main" style="padding-top: 40px; text-align: center">${wordmark()}<p class="muted">Ce devis est introuvable. Vérifiez le lien reçu par e-mail ou contactez ${DJ.email}.</p></main>`);
+    return;
+  }
+  const d = q.data, signed = q.status === 'signe';
+  const opts = quoteLines(d).filter(l => l.option);
+  const depOk = q.deposit_status === 'paye' || q.deposit_status === 'virement';
+  // Retour d'un moyen de paiement qui a ouvert une autre page
+  let back = null;
+  try { back = sessionStorage.getItem('myevent.dep'); sessionStorage.removeItem('myevent.dep'); } catch (e) { /* stockage indisponible */ }
+  if (back === token && signed && !depOk) { payCall('acompte_confirmer', { token }).then(r => { if (r.ok) { toast('Acompte reçu, merci ! Votre date est réservée.'); viewQuoteClient(token); } }).catch(() => {}); }
+
+  const depositBlock = signed ? (depOk
+    ? `<section class="card" style="border-color: var(--rouge)"><b class="t" style="font-size: 18px">✓ Votre date est réservée</b><p class="muted" style="margin-top: 6px">Acompte de ${euro(q.deposit_cents)} reçu. Merci pour votre confiance !</p></section>`
+    : `<section class="card hero" style="display: flex; flex-direction: column; gap: 10px">
+        <b class="t" style="font-size: 20px">Dernière étape : l’acompte</b>
+        <span>Sans acompte, <b>pas de soirée réservée</b> : la date reste disponible pour d’autres clients tant que l’acompte de <b>${euro(q.deposit_cents)}</b> (${d.deposit_pct ?? 30} %) n’est pas reçu.</span>
+      </section>
+      <section class="card" id="depbox" style="display: flex; flex-direction: column; gap: 12px">
+        <button class="btn" id="depcb">Régler l’acompte par carte (${euro(q.deposit_cents)})</button>
+        <span class="small">Paiement sécurisé par Stripe. Débit immédiat, votre date est réservée dès le paiement.</span>
+        <details class="small"><summary style="cursor: pointer; color: var(--or)">Je préfère payer par virement</summary><p style="margin: 8px 0 0">IBAN : <b style="color: #fff">${DJ.iban}</b><br>Titulaire : ${DJ.ibanHolder} (${DJ.bank})<br>Référence à indiquer : <b style="color: #fff">${esc(q.number)}</b><br>Votre date sera réservée à réception du virement.</p></details>
+      </section>`) : '';
+  const spaceBlock = signed && q.access_code ? `<section class="card" style="display: flex; flex-direction: column; gap: 8px"><b>Votre espace My Event</b><span class="small">Préparez votre événement avec votre DJ (déroulé, musique, échanges…). Connectez-vous avec votre e-mail puis saisissez ce code :</span><div class="code">${esc(q.access_code)}</div><a class="btn ghost" href="#/login">Ouvrir mon espace</a></section>` : '';
+
+  render(`<main class="main" style="padding-top: 24px">
+    <div style="text-align: center">${wordmark()}<div class="t" style="font-size: 26px; font-weight: 700; margin-top: 6px">Votre devis</div><p class="muted">N° ${esc(q.number)} · ${esc(objet(d))} · ${frDate(d.essentiel.date)}</p></div>
+    ${signed ? `<div class="card notice">${ic('check', 20, 'var(--or)')}<span><b>Devis signé le ${fmtDT(q.signed_at)}</b>${q.signed_by ? ' par ' + esc(q.signed_by) : ''}.</span></div>` : ''}
+    ${depositBlock}${spaceBlock}
+    ${!signed && q.status === 'envoye' ? `<form id="sign" class="card" style="display: flex; flex-direction: column; gap: 12px">
+      <b class="t" style="font-size: 18px">Signer en ligne</b>
+      ${opts.length ? `<div class="lbl" style="margin: 0">Options</div>${opts.map(l => `<label class="card switch" style="padding: 10px 12px"><span>${esc(l.label)}${l.preselect ? ' <span class="badge ok">inclus</span>' : ''}<br><span class="small">${l.preselect ? 'Inclus dans votre devis : décochez si vous n’en avez pas besoin. ' : ''}${esc(l.text.replace(/^OPTION : /, ''))}</span></span><span class="row" style="gap: 8px"><b style="white-space: nowrap">${l.preselect ? '' : '+ '}${euro(l.amount)}</b><input type="checkbox" data-opt="${l.id}"${l.preselect ? ' checked' : ''}></span></label>`).join('')}` : ''}
+      <div class="card total-bar"><span>Total</span><span id="stot">${euro(quoteTotal(d))}</span></div>
+      <span class="small" id="sdep">Acompte à la signature (${d.deposit_pct ?? 30} %) : ${euro(Math.round(quoteTotal(d) * (d.deposit_pct ?? 30) / 100))}</span>
+      <label class="small row" style="gap: 8px; align-items: flex-start; cursor: pointer"><input type="checkbox" id="sph" style="margin-top: 3px"> <span>J’autorise les prises de vues numériques durant la soirée, par le DJ, à des fins de communication au nom de BELANIM.FR.</span></label>
+      <label class="small row" style="gap: 8px; align-items: flex-start; cursor: pointer"><input type="checkbox" id="scg" required style="margin-top: 3px"> <span>J’ai lu les observations (page 2) et les conditions générales de vente (page 4) du devis ci-dessous, et je les accepte.</span></label>
+      <div><label class="lbl" for="snm">Nom et prénom (vaut signature « Bon pour accord »)</label><input id="snm" class="fld" required autocomplete="name" value="${esc(d.client.dest_nom || '')}"></div>
+      <button class="btn">Bon pour accord : je signe</button>
+      <span class="small">Vous préférez signer sur papier ? Imprimez le devis (bouton plus bas), signez-le avec la mention « Bon pour accord » et renvoyez-le à ${DJ.email}.</span>
+    </form>` : ''}
+    <button class="btn ghost" id="pdf">Imprimer / enregistrer en PDF</button>
+    ${quoteDocument(q, CGV)}
+    <p class="small" style="text-align: center">BELANIM.FR · ${DJ.phone} · ${DJ.email}</p>
+  </main>`);
+  document.getElementById('pdf').onclick = () => window.print();
+  const form = document.getElementById('sign');
+  if (form) {
+    const chosen = () => [...form.querySelectorAll('[data-opt]:checked')].map(x => x.dataset.opt);
+    form.onchange = () => { const t = quoteTotal(d, chosen()); document.getElementById('stot').textContent = euro(t); document.getElementById('sdep').textContent = `Acompte à la signature (${d.deposit_pct ?? 30} %) : ${euro(Math.round(t * (d.deposit_pct ?? 30) / 100))}`; };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const b = e.submitter; if (b) b.disabled = true;
+      const { error: err } = await sb.rpc('sign_quote', { p_token: token, p_name: document.getElementById('snm').value, p_options: chosen(), p_photo: document.getElementById('sph').checked, p_cgv: document.getElementById('scg').checked });
+      if (err) { if (b) b.disabled = false; return toast(err.message, true); }
+      toast('Devis signé, merci ! Dernière étape : l’acompte.'); viewQuoteClient(token);
+    };
+  }
+  const cb = document.getElementById('depcb');
+  if (cb) cb.onclick = async () => {
+    cb.disabled = true;
+    try {
+      const [stripe, created] = await Promise.all([loadStripe(), payCall('acompte_creer', { token })]);
+      const box = document.getElementById('depbox');
+      box.innerHTML = `<div class="row" style="justify-content: space-between"><b>Acompte – devis ${esc(q.number)}</b><b>${euro(created.amount_cents)}</b></div><div id="pe" style="min-height: 120px"></div><button class="btn" id="payb">Payer ${euro(created.amount_cents)}</button><span class="small">Paiement sécurisé par Stripe. Vendeur : BELANIM.FR.</span>`;
+      const elements = stripe.elements({ clientSecret: created.client_secret, appearance: { theme: 'night', variables: { colorPrimary: '#e30d24', fontFamily: 'Inter, system-ui, sans-serif' } } });
+      elements.create('payment', { layout: 'tabs' }).mount('#pe');
+      document.getElementById('payb').onclick = async (ev2) => {
+        const pb = ev2.currentTarget; pb.disabled = true;
+        try { sessionStorage.setItem('myevent.dep', token); } catch (err) { /* stockage indisponible */ }
+        const { error: perr } = await stripe.confirmPayment({ elements, redirect: 'if_required', confirmParams: { return_url: `${SITE}/#/devis/${token}` } });
+        try { sessionStorage.removeItem('myevent.dep'); } catch (err) { /* stockage indisponible */ }
+        if (perr) { pb.disabled = false; return toast(perr.message || 'Paiement refusé', true); }
+        const r = await payCall('acompte_confirmer', { token }).catch(err => ({ ok: false, err }));
+        if (!r.ok) { pb.disabled = false; return toast(r.err?.message || 'Le paiement n’a pas abouti', true); }
+        toast('Acompte reçu, merci ! Votre date est réservée.'); viewQuoteClient(token);
+      };
+    } catch (err) { toast(err.message, true); cb.disabled = false; }
+  };
+}
+
+
+// ---------------------------------------------------------------- archives et suppression
+async function deleteEvent(ev) {
+  const ans = prompt(`Supprimer définitivement « ${ev.title} » ?\n\nTout sera effacé : fiche du client, échanges, demandes des invités et devis. Cette action est irréversible.\n\nPour confirmer, tapez SUPPRIMER :`);
+  if (ans === null) return;
+  if (ans.trim().toUpperCase() !== 'SUPPRIMER') return toast('Suppression annulée : le mot saisi ne correspond pas', true);
+  const { error } = await sb.from('events').delete().eq('id', ev.id);
+  if (error) return fail(error);
+  toast('Événement supprimé'); go('/dj');
+}
+async function viewDJArchives() {
+  const { data: evs, error } = await sb.from('events').select('*, quotes(number,status,deposit_status,created_at)').not('archived_at', 'is', null).order('event_date', { ascending: false });
+  if (error) throw error;
+  render(`${top('Archives', '/dj')}<main class="main">
+    <p class="muted">Événements retirés de vos listes. Rien n’est effacé : vous pouvez les consulter, les restaurer ou les supprimer.</p>
+    ${evs.length ? `<ul class="list">${evs.map(e => { const q = [...(e.quotes || [])].sort((a, b) => b.created_at.localeCompare(a.created_at))[0]; return `<li class="card" style="display: flex; flex-direction: column; gap: 8px">
+      <a href="#/dj/e/${e.id}" style="text-decoration: none; display: flex; flex-direction: column; gap: 4px"><span class="row" style="justify-content: space-between"><b>${esc(e.title)}</b>${quoteBadge(q)}</span><span class="small">${esc(e.event_type)} · ${fmtShort(e.event_date)}${q ? ' · devis ' + esc(q.number) : ''} · archivé le ${fmtShort(e.archived_at.slice(0, 10))}</span></a>
+      <div class="grid2"><button class="btn ghost sm" data-res="${e.id}">Restaurer</button>${q && (q.status === 'signe' || q.deposit_status === 'paye' || q.deposit_status === 'virement') ? '<span class="small" style="align-self: center">Signé : conservé</span>' : `<button class="btn ghost sm" data-del="${e.id}" style="color: var(--rouge-clair)">Supprimer</button>`}</div></li>`; }).join('')}</ul>`
+      : '<div class="card"><p class="muted">Aucun événement archivé.</p></div>'}
+  </main>`);
+  document.querySelectorAll('[data-res]').forEach(b => b.onclick = async () => { const { error: e } = await sb.from('events').update({ archived_at: null }).eq('id', b.dataset.res); if (e) return fail(e); toast('Événement restauré'); viewDJArchives(); });
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => deleteEvent(evs.find(e => e.id === b.dataset.del)).then(() => location.hash === '#/dj' ? null : viewDJArchives()));
+}
+async function viewQuoteRegister() {
+  const { data: qs, error } = await sb.from('quotes').select('id,number,status,deposit_status,total_cents,signed_total_cents,created_at,data,events(id,title,event_date,archived_at)').order('number', { ascending: false });
+  if (error) throw error;
+  let filter = 'tous';
+  const draw = () => {
+    const list = qs.filter(q => filter === 'tous' || (filter === 'acompte' ? (q.deposit_status === 'paye' || q.deposit_status === 'virement') : q.status === filter));
+    const sum = list.reduce((s, q) => s + (q.signed_total_cents ?? q.total_cents ?? 0), 0);
+    render(`${top('Registre des devis', '/dj')}<main class="main">
+      <div class="chips">${[['tous', 'Tous'], ['brouillon', 'Brouillons'], ['envoye', 'Envoyés'], ['signe', 'Signés'], ['acompte', 'Acompte reçu']].map(([v, l]) => `<label class="chip"><input type="radio" name="qf" value="${v}"${v === filter ? ' checked' : ''}>${l}</label>`).join('')}</div>
+      <p class="small">${list.length} devis · total ${euro(sum)}</p>
+      ${list.length ? `<ul class="list">${list.map(q => `<li><a class="card" href="#/dj/e/${q.events?.id}/devis/4" style="display: flex; flex-direction: column; gap: 4px; text-decoration: none">
+        <span class="row" style="justify-content: space-between"><b>N° ${esc(q.number)}</b>${quoteBadge(q)}</span>
+        <span class="small">${esc(q.data?.client?.noms || q.events?.title || '')} · ${esc(q.data?.essentiel?.type || '')} du ${fmtShort(q.events?.event_date)}${q.events?.archived_at ? ' · <span style="color: var(--or)">archivé</span>' : ''}</span>
+        <span class="small" style="color: #fff">${euro(q.signed_total_cents ?? q.total_cents ?? 0)}</span></a></li>`).join('')}</ul>` : '<div class="card"><p class="muted">Aucun devis.</p></div>'}
+    </main>`);
+    document.querySelectorAll('input[name="qf"]').forEach(r => r.onchange = () => { filter = r.value; draw(); });
+  };
+  draw();
 }
 
 // ---------------------------------------------------------------- démarrage
