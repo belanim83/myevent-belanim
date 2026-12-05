@@ -105,3 +105,11 @@ begin
   return public.quote_public(p_token);
 end $$;
 grant execute on function public.sign_quote(text, text, text[], boolean, boolean) to anon, authenticated;
+
+-- Droits du serveur (fonctions Netlify avec la clé secrète) sur toutes les tables
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+grant execute on all functions in schema public to service_role;
+alter default privileges in schema public grant all on tables to service_role;
+alter default privileges in schema public grant all on sequences to service_role;
