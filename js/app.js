@@ -55,10 +55,13 @@ const top = (title, back, extra = '') => `<header class="top">${back ? `<a class
 const lockNote = (txt = 'Verrouillé par BELANIM.FR') => `<div class="lock">${ic('lock', 12)} ${txt}</div>`;
 const wordmark = () => `<span class="wordmark">BELANIM<i>.</i>FR</span>`;
 
-function tabs(active) {
+function nav(active) {
   const items = [['/home', 'home', 'Accueil'], ['/fiche', 'file', 'Ma fiche'], ['/echanges', 'chat', 'Échanges'], ['/documents', 'doc', 'Documents']];
   return `<nav class="tabs" aria-label="Navigation">${items.map(([h, i, l]) => `<a class="tab${l === active ? ' on' : ''}" href="#${h}">${ic(i)}<span>${l}</span></a>`).join('')}</nav>`;
 }
+// Barre du bas fixe : menus (et/ou zone de message) + bande noire réservée au badge « Powered by Netlify »
+const dock = (inner) => `<div class="dock">${inner}<div class="dock-foot" aria-hidden="true">L’efficacité pour votre soirée</div></div>`;
+const tabs = (active) => dock(nav(active));
 function render(html) { $app.innerHTML = html; window.scrollTo(0, 0); }
 function stopRealtime() { if (S.channel) { sb.removeChannel(S.channel); S.channel = null; } }
 
@@ -412,8 +415,7 @@ async function viewMessages(ev, dj) {
   render(`${top('Échanges', dj ? `/dj/e/${ev.id}` : '/home')}<main class="main">
     <p class="small" style="text-align: center">Chaque échange est daté et conservé : c’est la main courante de votre événement.</p>
     <div id="msgs" class="msgs"></div></main>
-    <form id="send" class="composer"><label for="body" class="sr">Votre message</label><textarea id="body" class="fld" rows="1" required placeholder="${dj ? 'Écrire au client…' : 'Écrire à BELANIM.FR…'}" style="min-height: 48px; resize: none"></textarea><button class="btn" style="width: 52px; padding: 0" aria-label="Envoyer">${ic('send', 20)}</button></form>
-    ${dj ? '' : tabs('Échanges')}`);
+    ${dock(`<form id="send" class="composer"><label for="body" class="sr">Votre message</label><textarea id="body" class="fld" rows="1" required placeholder="${dj ? 'Écrire au client…' : 'Écrire à BELANIM.FR…'}" style="min-height: 48px; resize: none"></textarea><button class="btn" style="width: 52px; padding: 0" aria-label="Envoyer">${ic('send', 20)}</button></form>${dj ? '' : nav('Échanges')}`)}`);
   await draw();
   document.getElementById('send').onsubmit = async (e) => {
     e.preventDefault();
