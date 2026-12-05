@@ -177,3 +177,7 @@ select.fld { appearance: none; }
 /* Fenêtre de confirmation */
 .modal { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.75); display: flex; align-items: center; justify-content: center; padding: 20px; }
 .modal-card { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
+.vote { flex: none; display: inline-flex; align-items: center; gap: 4px; min-width: 52px; min-height: 40px; justify-content: center; border-radius: 99px; border: 1px solid var(--bord-2); background: transparent; font-size: 14px; cursor: pointer; color: #fff; }
+.vote.on { background: var(--rouge); border-color: var(--rouge); }
+.vote.down.on { background: #3a302b; border-color: #8a7f78; }
+.vote[disabled] { opacity: .5; }

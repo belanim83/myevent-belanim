@@ -459,7 +459,7 @@ async function showPoster(ev, url, format) {
   toast('Création de l’affiche…');
   try {
     const { makePoster } = await import('./affiche.js');
-    const cv = await makePoster({ url, title: ev.title, format });
+    const cv = await makePoster({ url, title: ev.title, format, sub: ev.votes_enabled === false ? 'Le DJ reçoit votre demande en direct !' : 'Et votez pour les demandes des autres !' });
     const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
     const name = `Affiche QR ${format === 'a4' ? 'A4' : 'ecran'} - ${ev.title}`.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() + '.png';
     const file = new File([blob], name, { type: 'image/png' });
@@ -510,7 +510,8 @@ async function viewGuestsInfo(ev, dj) {
       const { data: all } = await sb.from('song_requests').select('*').eq('event_id', ev.id).order('created_at', { ascending: false });
       // Une demande payante n'apparaît qu'une fois la carte réservée. En attente : prioritaires, puis payées, puis le reste.
       const rank = (r) => r.status !== 'en_attente' ? 3 : r.priority ? 0 : r.amount_cents ? 1 : 2;
-      const data = (all || []).filter(r => r.payment_status !== 'en_cours').sort((a, b) => rank(a) - rank(b));
+      const score = (r) => (r.likes || 0) - (r.dislikes || 0);
+      const data = (all || []).filter(r => r.payment_status !== 'en_cours').sort((a, b) => rank(a) - rank(b) || (a.status === 'en_attente' ? score(b) - score(a) : 0));
       const cashed = data.filter(r => r.payment_status === 'debite').reduce((t, r) => t + (r.amount_cents || 0), 0);
       const payLabel = (r) => !r.amount_cents ? 'Demande gratuite' : ({ autorise: `💳 ${euros(r.amount_cents)} réservés`, debite: `💳 ${euros(r.amount_cents)} encaissés`, annule: `Réservation de ${euros(r.amount_cents)} annulée`, echec: `⚠️ Paiement de ${euros(r.amount_cents)} non encaissé` }[r.payment_status] || '');
       const lab = { en_attente: ['wait', 'En attente'], accepte: ['ok', 'Accepté'], refuse: ['todo', 'Refusé'], joue: ['ok', 'Joué'] };
@@ -518,7 +519,7 @@ async function viewGuestsInfo(ev, dj) {
         try { const r = await spotifyCall('ajouter', { request_id: id }); ev.spotify_playlist_id = r.playlist_id; toast(r.created ? 'Playlist de la soirée créée, titre ajouté' : 'Titre ajouté à la playlist'); }
         catch (e) { toast(e.message, true); }
       };
-      document.getElementById('reqs').innerHTML = `${ev.spotify_playlist_id ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://open.spotify.com/playlist/${esc(ev.spotify_playlist_id)}">${ic('music', 18)} Ouvrir la playlist de la soirée</a>` : ''}<h2 class="t">Demandes reçues (${data.length})</h2>${cashed ? `<p class="muted">Encaissé ce soir : <b style="color: #fff">${euros(cashed)}</b></p>` : ''}<ul class="list">${data.map(r => `<li class="card" style="display: flex; flex-direction: column; gap: 8px${r.priority && r.status === 'en_attente' ? '; border-color: var(--or)' : ''}">${r.priority ? `<span class="badge wait" style="align-self: flex-start">Prioritaire</span>` : ''}<span class="row" style="gap: 10px">${trackLine({ title: r.title, artist: r.artist, cover: r.cover_url })}<span class="badge ${lab[r.status][0]}">${lab[r.status][1]}</span></span><span class="small">${r.guest_name ? 'Par ' + esc(r.guest_name) + ' · ' : ''}${fmtDT(r.created_at)}${r.in_playlist ? ' · <span style="color: var(--or)">✓ dans la playlist</span>' : ''}${payLabel(r) ? `<br><span style="color: #fff">${payLabel(r)}</span>` : ''}</span>
+      document.getElementById('reqs').innerHTML = `${ev.spotify_playlist_id ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://open.spotify.com/playlist/${esc(ev.spotify_playlist_id)}">${ic('music', 18)} Ouvrir la playlist de la soirée</a>` : ''}<h2 class="t">Demandes reçues (${data.length})</h2>${cashed ? `<p class="muted">Encaissé ce soir : <b style="color: #fff">${euros(cashed)}</b></p>` : ''}<ul class="list">${data.map(r => `<li class="card" style="display: flex; flex-direction: column; gap: 8px${r.priority && r.status === 'en_attente' ? '; border-color: var(--or)' : ''}">${r.priority ? `<span class="badge wait" style="align-self: flex-start">Prioritaire</span>` : ''}<span class="row" style="gap: 10px">${trackLine({ title: r.title, artist: r.artist, cover: r.cover_url })}<span class="badge ${lab[r.status][0]}">${lab[r.status][1]}</span></span><span class="small">${r.likes || r.dislikes ? `<b style="color: #fff">👍 ${r.likes || 0} · 👎 ${r.dislikes || 0}</b> · ` : ''}${r.guest_name ? 'Par ' + esc(r.guest_name) + ' · ' : ''}${fmtDT(r.created_at)}${r.in_playlist ? ' · <span style="color: var(--or)">✓ dans la playlist</span>' : ''}${payLabel(r) ? `<br><span style="color: #fff">${payLabel(r)}</span>` : ''}</span>
         ${r.status === 'accepte' && r.spotify_track_id && !r.in_playlist ? `<button class="btn sm" data-pl="${r.id}" style="width: 100%">${ic('plus', 16)} Ajouter à la playlist de la soirée</button>` : ''}
         <span class="row"><button class="btn sm" data-st="accepte" data-id="${r.id}">Accepter</button><button class="btn sm ghost" data-st="refuse" data-id="${r.id}">Refuser</button><button class="btn sm ghost" data-st="joue" data-id="${r.id}">Joué</button></span><a class="btn sm ghost" style="width: 100%" target="_blank" rel="noopener" href="${r.spotify_track_id ? `https://open.spotify.com/track/${esc(r.spotify_track_id)}` : `https://open.spotify.com/search/${encodeURIComponent((r.title + ' ' + (r.artist || '')).trim())}`}">${ic('music', 16)} ${r.spotify_track_id ? 'Ouvrir le titre dans Spotify' : 'Chercher dans Spotify'}</a></li>`).join('')}</ul>`;
       document.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => {
@@ -624,6 +625,31 @@ async function payCall(action, body) {
   return j;
 }
 
+
+// Votes des invités : liste des titres en attente avec 👍 / 👎 (un vote par téléphone, modifiable)
+async function drawVotes(code) {
+  const box = document.getElementById('votes');
+  if (!box) return;
+  const { data, error } = await sb.rpc('guest_requests', { p_guest_code: code, p_device_id: deviceId() });
+  if (error || !document.body.contains(box)) return;
+  box.innerHTML = `<h2 class="t">Titres en attente : votez !</h2>
+    ${data.length ? `<p class="small" style="margin: 0">👍 pour faire remonter un titre chez le DJ, 👎 s’il ne vous plaît pas. Touchez à nouveau pour retirer votre vote.</p>
+    <ul class="list">${data.map(r => `<li class="card row" style="gap: 10px; padding: 8px 10px">${trackLine({ title: r.title, artist: r.artist, cover: r.cover_url })}
+      <button type="button" class="vote${r.my_vote === 1 ? ' on' : ''}" data-v="1" data-id="${r.id}" aria-label="J’aime ${esc(r.title)}" aria-pressed="${r.my_vote === 1}">👍 <span>${r.likes}</span></button>
+      <button type="button" class="vote down${r.my_vote === -1 ? ' on' : ''}" data-v="-1" data-id="${r.id}" aria-label="J’aime pas ${esc(r.title)}" aria-pressed="${r.my_vote === -1}">👎 <span>${r.dislikes}</span></button></li>`).join('')}</ul>`
+      : '<p class="small" style="margin: 0">Aucun titre en attente pour le moment. Soyez le premier à en proposer un !</p>'}`;
+  box.querySelectorAll('[data-v]').forEach(b => b.onclick = async () => {
+    const mine = data.find(r => r.id === b.dataset.id)?.my_vote;
+    const val = Number(b.dataset.v) === mine ? 0 : Number(b.dataset.v);
+    box.querySelectorAll(`[data-id="${b.dataset.id}"]`).forEach(x => { x.disabled = true; });
+    const { error: e } = await sb.rpc('vote_song', { p_guest_code: code, p_request_id: b.dataset.id, p_device_id: deviceId(), p_value: val });
+    if (e) toast(e.message, true);
+    drawVotes(code);
+  });
+  clearTimeout(drawVotes._t);
+  drawVotes._t = setTimeout(() => { if (document.body.contains(box)) drawVotes(code); }, 20000);
+}
+
 // Identifiant anonyme du téléphone (une demande gratuite par téléphone et par soirée)
 function deviceId() {
   let id = null;
@@ -681,6 +707,7 @@ async function viewGuest(code) {
       ${conds}` : `<div class="card notice"><span>${free ? 'Vous avez déjà utilisé votre demande gratuite pour cette soirée. Merci !' : 'Les demandes ne sont pas ouvertes pour cette soirée.'}</span></div>`}
     </form>
     <section id="pay" class="card" style="display: none; flex-direction: column; gap: 14px"></section>
+    ${info?.votes_enabled ? `<section id="votes" style="display: flex; flex-direction: column; gap: 10px"></section>` : ''}
     <p class="small" style="text-align: center">Les demandes ne sont actives que pendant la soirée.</p>
   </main>`);
   const manual = document.getElementById('manual'), pickBox = document.getElementById('pick'), form = document.getElementById('g'), pay = document.getElementById('pay');
@@ -692,6 +719,7 @@ async function viewGuest(code) {
     } else trackSearch(pickBox, (t) => { chosen = t; drawPick(); });
   };
   drawPick();
+  if (info?.votes_enabled) drawVotes(code);
   const choice = () => formules > 1 ? form.querySelector('input[name="prio"]:checked')?.value : (offerFree ? 'free' : '0');
   const sendBtn = document.getElementById('send');
   form.querySelectorAll('input[name="prio"]').forEach(r => r.onchange = () => { sendBtn.textContent = choice() === 'free' ? 'Envoyer au DJ' : 'Continuer vers le paiement'; });
@@ -866,6 +894,7 @@ async function viewDJEvent(id) {
       <div style="display: flex; flex-direction: column; gap: 12px"><div><label class="lbl" for="gf">Ouverture</label><input id="gf" class="fld" type="datetime-local" value="${local(ev.guests_open_from)}"></div><div><label class="lbl" for="gt">Fermeture</label><input id="gt" class="fld" type="datetime-local" value="${local(ev.guests_open_to)}"></div></div>
       <div><label class="lbl" for="gp">Règle</label><select id="gp" class="fld">${[['refus', 'Refus'], ['accord', 'Accord'], ['conditions', 'Accord sous conditions']].map(([v, l]) => `<option value="${v}"${ev.request_policy === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
       <div><label class="lbl" for="gc">Conditions</label><input id="gc" class="fld" value="${esc(ev.request_conditions)}"></div>
+      <label class="card switch" style="padding: 12px"><span><b>Votes des invités</b><br><span class="small">Les invités votent 👍 / 👎 pour les titres en attente ; les plus aimés remontent dans votre liste</span></span><input type="checkbox" id="gvote"${ev.votes_enabled !== false ? ' checked' : ''}></label>
       <label class="card switch" style="padding: 12px"><span><b>Demandes gratuites</b><br><span class="small">Une par téléphone. Vous pouvez toujours les refuser</span></span><input type="checkbox" id="gfree"${(ev.free_requests_enabled ?? ev.payments_enabled === false) ? ' checked' : ''}></label>
       <label class="card switch" style="padding: 12px"><span><b>Demandes payantes</b><br><span class="small">La carte de l’invité est réservée, débitée seulement si vous acceptez le titre</span></span><input type="checkbox" id="gpay"${ev.payments_enabled !== false ? ' checked' : ''}></label>
       <div class="grid2" id="gprices"${ev.payments_enabled === false ? ' style="display: none"' : ''}>
@@ -911,7 +940,8 @@ async function viewDJEvent(id) {
     if (payOn && (!(ps >= 50) || !(pp >= 50))) return toast('Prix minimum : 0,50 €', true);
     upd({ guests_open_from: f ? new Date(f).toISOString() : null, guests_open_to: t ? new Date(t).toISOString() : null, request_policy: document.getElementById('gp').value, request_conditions: document.getElementById('gc').value.trim() || null,
       ...('payments_enabled' in ev ? { payments_enabled: payOn, ...(payOn ? { price_simple_cents: ps, price_priority_cents: pp } : {}) } : {}),
-      ...('free_requests_enabled' in ev ? { free_requests_enabled: document.getElementById('gfree').checked } : {}) }, 'Réglages invités enregistrés');
+      ...('free_requests_enabled' in ev ? { free_requests_enabled: document.getElementById('gfree').checked } : {}),
+      ...('votes_enabled' in ev ? { votes_enabled: document.getElementById('gvote').checked } : {}) }, 'Réglages invités enregistrés');
   };
 }
 

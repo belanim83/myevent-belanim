@@ -7,7 +7,7 @@ Application web (installable sur iPhone) pour que les clients de BELANIM.FR pré
 
 ## Technique
 - Site statique (HTML / CSS / JavaScript), hébergé sur Netlify, aucune étape de compilation.
-- Base de données, comptes et temps réel : Supabase (`supabase/01_schema.sql`, puis `04_spotify.sql` `05_spotify_playlist.sql`, `06_paiements.sql`, `07_demandes_gratuites.sql` et `08_devis.sql`, `09_archives.sql`).
+- Base de données, comptes et temps réel : Supabase (`supabase/01_schema.sql`, puis `04_spotify.sql` `05_spotify_playlist.sql`, `06_paiements.sql`, `07_demandes_gratuites.sql` et `08_devis.sql`, `09_archives.sql`, `10_votes.sql`).
 - Recherche de titres : fonction Netlify `netlify/functions/recherche.mjs` (Spotify si `SPOTIFY_CLIENT_ID` et `SPOTIFY_CLIENT_SECRET` sont réglés dans Netlify, sinon Deezer en secours).
 - Playlist automatique : fonctions `spotify.mjs` et `spotify-retour.mjs` (le DJ connecte son compte Spotify une fois depuis l'espace DJ ; chaque titre accepté s'ajoute à la playlist privée de la soirée, créée au premier ajout).
 - Demandes payantes : fonction `paiement.mjs` (Stripe, carte réservée puis débitée à l'acceptation). Variables Netlify : `STRIPE_SECRET_KEY`, `SUPABASE_SECRET_KEY` ; clé publiable Stripe dans `js/config.js`.
