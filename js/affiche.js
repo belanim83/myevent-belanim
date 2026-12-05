@@ -52,16 +52,16 @@ function logo(c, x, y, h, align = 'left') {
 function background(c, W, H, seed = 7) {
   c.fillStyle = NOIR; c.fillRect(0, 0, W, H);
   let g = c.createRadialGradient(W * 0.18, H * 1.05, 0, W * 0.18, H * 1.05, W * 0.75);
-  g.addColorStop(0, 'rgba(223,15,35,0.55)'); g.addColorStop(0.45, 'rgba(223,15,35,0.12)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  g.addColorStop(0, 'rgba(223,15,35,0.22)'); g.addColorStop(0.45, 'rgba(223,15,35,0.05)'); g.addColorStop(1, 'rgba(0,0,0,0)');
   c.fillStyle = g; c.fillRect(0, 0, W, H);
   g = c.createRadialGradient(W * 0.85, -H * 0.1, 0, W * 0.85, -H * 0.1, W * 0.6);
-  g.addColorStop(0, 'rgba(255,255,255,0.10)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  g.addColorStop(0, 'rgba(255,255,255,0.03)'); g.addColorStop(1, 'rgba(0,0,0,0)');
   c.fillStyle = g; c.fillRect(0, 0, W, H);
   // faisceaux
   c.save(); c.globalCompositeOperation = 'lighter';
   [[0.08, 0.35], [0.3, 0.5], [0.62, 0.62], [0.9, 0.78]].forEach(([fx, ang], i) => {
     const x0 = W * fx, beam = c.createLinearGradient(x0, 0, x0, H * 0.9);
-    beam.addColorStop(0, i % 2 ? 'rgba(223,15,35,0.20)' : 'rgba(255,255,255,0.09)'); beam.addColorStop(1, 'rgba(0,0,0,0)');
+    beam.addColorStop(0, i % 2 ? 'rgba(223,15,35,0.07)' : 'rgba(255,255,255,0.025)'); beam.addColorStop(1, 'rgba(0,0,0,0)');
     c.fillStyle = beam; c.beginPath(); c.moveTo(x0 - 6, 0); c.lineTo(x0 + 6, 0);
     c.lineTo(x0 + Math.cos(ang) * H * 0.55 + W * 0.06, H); c.lineTo(x0 + Math.cos(ang) * H * 0.55 - W * 0.06, H); c.closePath(); c.fill();
   });
@@ -70,18 +70,18 @@ function background(c, W, H, seed = 7) {
   let r = seed; const rnd = () => (r = (r * 9301 + 49297) % 233280) / 233280;
   const bw = W / 120;
   for (let i = 0; i < 120; i++) {
-    const h = H * (0.03 + rnd() * 0.11) * (0.6 + 0.4 * Math.sin(i / 9));
-    c.fillStyle = `rgba(223,15,35,${0.18 + rnd() * 0.25})`;
+    const h = H * (0.02 + rnd() * 0.07) * (0.6 + 0.4 * Math.sin(i / 9));
+    c.fillStyle = `rgba(223,15,35,${0.08 + rnd() * 0.14})`;
     rrect(c, i * bw + bw * 0.18, H - h, bw * 0.64, h, bw * 0.3); c.fill();
   }
   // vignette
   g = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
-  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.65)');
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
   c.fillStyle = g; c.fillRect(0, 0, W, H);
 }
 // Carte blanche du QR code (bord rouge lumineux)
 function qrCard(c, img, x, y, s, r) {
-  c.save(); c.shadowColor = 'rgba(223,15,35,0.75)'; c.shadowBlur = s * 0.08;
+  c.save(); c.shadowColor = 'rgba(223,15,35,0.45)'; c.shadowBlur = s * 0.05;
   c.fillStyle = '#fff'; rrect(c, x, y, s, s, r); c.fill(); c.restore();
   c.lineWidth = s * 0.012; c.strokeStyle = ROUGE; rrect(c, x, y, s, s, r); c.stroke();
   const pad = s * 0.085;
