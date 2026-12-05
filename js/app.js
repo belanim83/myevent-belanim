@@ -832,7 +832,7 @@ async function viewGuest(code) {
         <button class="btn ghost" id="payx" type="button">Annuler</button>
         <p class="small" style="margin: 0">Débité seulement si le DJ accepte votre titre.</p>`;
       const elements = stripe.elements({ clientSecret: created.client_secret, appearance: { theme: 'night', variables: { colorPrimary: '#e30d24', fontFamily: 'Inter, system-ui, sans-serif' } } });
-      elements.create('payment', { layout: 'tabs' }).mount('#pe');
+      elements.create('payment', { layout: 'tabs', wallets: { applePay: 'auto', googlePay: 'auto' } }).mount('#pe');
       document.getElementById('payx').onclick = reset;
       document.getElementById('payb').onclick = async (ev2) => {
         const pb = ev2.currentTarget; pb.disabled = true;
@@ -857,6 +857,9 @@ async function viewDJ() {
   const pendingMat = new Set((mats || []).map(m => m.event_id));
   const archived = evs.filter(e => e.archived_at), live = evs.filter(e => !e.archived_at);
   const upcoming = live.filter(e => daysLeft(e.event_date) >= -1), past = live.filter(e => daysLeft(e.event_date) < -1);
+  // Prestation actée = devis signé (dans l'appli ou marqué signé à la main)
+  const acted = (e) => !!e.quote_signed_at || (e.quotes || []).some(q => q.status === 'signe');
+  const confirmed = upcoming.filter(acted), pending = upcoming.filter(e => !acted(e));
   const card = (e) => {
     const sent = e.event_sections.filter(s => s.status === 'envoye').length;
     const st = pendingMat.has(e.id) ? ['wait', 'Demande matériel'] : sent ? ['todo', `${sent} à valider`] : e.event_sections.every(s => s.status === 'valide') ? ['ok', 'Tout validé'] : ['wait', 'En cours'];
@@ -870,8 +873,9 @@ async function viewDJ() {
     <main class="main">
       <a class="btn" href="#/dj/new">${ic('plus', 18)} Créer un événement (devis)</a>
       <section class="card row" id="spo" style="gap: 12px; justify-content: space-between"><span class="small">Spotify : vérification…</span></section>
-      <h2 class="t">À venir (${upcoming.length})</h2>
-      ${upcoming.length ? `<ul class="list">${upcoming.map(card).join('')}</ul>` : '<p class="muted">Aucun événement à venir.</p>'}
+      ${confirmed.length ? `<h2 class="t">Prestations confirmées (${confirmed.length})</h2><ul class="list">${confirmed.map(card).join('')}</ul>` : ''}
+      ${pending.length ? `<h2 class="t" style="color: var(--doux)">Devis en attente de signature (${pending.length})</h2><ul class="list dim">${pending.map(card).join('')}</ul>` : ''}
+      ${!upcoming.length ? '<p class="muted">Aucun événement à venir.</p>' : ''}
       ${past.length ? `<h2 class="t">Passés</h2><ul class="list">${past.map(card).join('')}</ul>` : ''}
       <div class="grid2"><a class="btn ghost" href="#/dj/devis">${ic('doc', 18)} Registre des devis</a><a class="btn ghost" href="#/dj/archives">Archives (${archived.length})</a></div>
     </main>`);
@@ -1307,7 +1311,7 @@ async function viewQuoteClient(token) {
       const box = document.getElementById('depbox');
       box.innerHTML = `<div class="row" style="justify-content: space-between"><b>Acompte – devis ${esc(q.number)}</b><b>${euro(created.amount_cents)}</b></div><div id="pe" style="min-height: 120px"></div><button class="btn" id="payb">Payer ${euro(created.amount_cents)}</button><span class="small">Paiement sécurisé par Stripe. Vendeur : BELANIM.FR.</span>`;
       const elements = stripe.elements({ clientSecret: created.client_secret, appearance: { theme: 'night', variables: { colorPrimary: '#e30d24', fontFamily: 'Inter, system-ui, sans-serif' } } });
-      elements.create('payment', { layout: 'tabs' }).mount('#pe');
+      elements.create('payment', { layout: 'tabs', wallets: { applePay: 'auto', googlePay: 'auto' } }).mount('#pe');
       document.getElementById('payb').onclick = async (ev2) => {
         const pb = ev2.currentTarget; pb.disabled = true;
         try { sessionStorage.setItem('myevent.dep', token); } catch (err) { /* stockage indisponible */ }
