@@ -472,7 +472,7 @@ async function viewGuestsInfo(ev, dj) {
       const rank = (r) => r.status !== 'en_attente' ? 3 : r.priority ? 0 : r.amount_cents ? 1 : 2;
       const data = (all || []).filter(r => r.payment_status !== 'en_cours').sort((a, b) => rank(a) - rank(b));
       const cashed = data.filter(r => r.payment_status === 'debite').reduce((t, r) => t + (r.amount_cents || 0), 0);
-      const payLabel = (r) => !r.amount_cents ? '' : ({ autorise: `💳 ${euros(r.amount_cents)} réservés`, debite: `💳 ${euros(r.amount_cents)} encaissés`, annule: `Réservation de ${euros(r.amount_cents)} annulée`, echec: `⚠️ Paiement de ${euros(r.amount_cents)} non encaissé` }[r.payment_status] || '');
+      const payLabel = (r) => !r.amount_cents ? 'Demande gratuite' : ({ autorise: `💳 ${euros(r.amount_cents)} réservés`, debite: `💳 ${euros(r.amount_cents)} encaissés`, annule: `Réservation de ${euros(r.amount_cents)} annulée`, echec: `⚠️ Paiement de ${euros(r.amount_cents)} non encaissé` }[r.payment_status] || '');
       const lab = { en_attente: ['wait', 'En attente'], accepte: ['ok', 'Accepté'], refuse: ['todo', 'Refusé'], joue: ['ok', 'Joué'] };
       const addToPlaylist = async (id) => {
         try { const r = await spotifyCall('ajouter', { request_id: id }); ev.spotify_playlist_id = r.playlist_id; toast(r.created ? 'Playlist de la soirée créée, titre ajouté' : 'Titre ajouté à la playlist'); }
@@ -584,10 +584,37 @@ async function payCall(action, body) {
   return j;
 }
 
+// Identifiant anonyme du téléphone (une demande gratuite par téléphone et par soirée)
+function deviceId() {
+  let id = null;
+  try { id = localStorage.getItem('myevent.device'); } catch (e) { /* stockage indisponible */ }
+  if (!id || !/^[A-Za-z0-9-]{16,64}$/.test(id)) {
+    id = crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem('myevent.device', id); } catch (e) { /* stockage indisponible */ }
+  }
+  return id;
+}
+
 async function viewGuest(code) {
   const { data: infoRows } = await sb.rpc('guest_event_info', { p_guest_code: code });
   const info = infoRows?.[0] || null;
   const paid = !!info?.payments_enabled;
+  // Demandes gratuites : réglage de la soirée (avant la mise à jour de la base : gratuites si non payantes)
+  const free = info ? (info.free_requests_enabled ?? !paid) : true;
+  const freeUsed = (() => { try { return localStorage.getItem('myevent.free.' + code) === '1'; } catch (e) { return false; } })();
+  const offerFree = free && !freeUsed;
+  const conds = `<details class="small" style="margin: 0"><summary style="cursor: pointer; color: var(--or)">Conditions des demandes</summary>
+    <ul style="margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px">
+      <li>Le DJ reste <b>libre d’accepter ou de refuser</b> toute demande, gratuite ou payante (style de la soirée, horaires, consignes des organisateurs…).</li>
+      ${info?.request_conditions ? `<li>Pour cette soirée : ${esc(info.request_conditions)}</li>` : ''}
+      ${free ? '<li><b>Demande gratuite</b> : une seule par téléphone et par soirée.</li>' : ''}
+      ${paid ? `<li><b>Demande payante</b> : votre carte est seulement <b>réservée</b>. Vous n’êtes débité que si le DJ accepte le titre. En cas de refus, ou sans réponse avant la fin de la soirée, rien n’est débité (la réservation disparaît de votre compte sous quelques jours selon votre banque).</li>
+      <li><b>Demande prioritaire</b> : placée en tête de la liste du DJ, sans garantie d’heure de passage.</li>
+      <li>Une demande acceptée est débitée et n’est pas remboursable, le titre étant joué dès que possible pendant la soirée.</li>
+      <li>Paiement sécurisé par Stripe. Vendeur : BELANIM.FR.</li>` : ''}
+    </ul></details>`;
+  const opt = (v, title, sub, price, on) => `<label class="card switch" style="padding: 12px"><span><b>${title}</b><br><span class="small">${sub}</span></span><span class="row" style="gap: 8px"><b>${price}</b><input type="radio" name="prio" value="${v}"${on ? ' checked' : ''}></span></label>`;
+  const formules = (offerFree ? 1 : 0) + (paid ? 2 : 0);
   // Retour d'un moyen de paiement qui a ouvert une autre page
   let pending = null;
   try { pending = sessionStorage.getItem('myevent.pay'); sessionStorage.removeItem('myevent.pay'); } catch (e) { /* stockage indisponible */ }
@@ -604,12 +631,14 @@ async function viewGuest(code) {
       </div>
       <button type="button" class="small" id="tgl" style="background: none; border: 0; color: var(--or); text-decoration: underline; cursor: pointer; align-self: flex-start; padding: 0">Je ne trouve pas mon titre : le saisir à la main</button>
       <div><label class="lbl" for="pr">Votre prénom (facultatif)</label><input id="pr" class="fld" maxlength="60"></div>
-      ${paid ? `<fieldset style="border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px"><legend class="lbl">Votre demande</legend>
-        <label class="card switch" style="padding: 12px"><span><b>Demande simple</b><br><span class="small">Le DJ la place quand il peut</span></span><span class="row" style="gap: 8px"><b>${euros(info.price_simple_cents)}</b><input type="radio" name="prio" value="0" checked></span></label>
-        <label class="card switch" style="padding: 12px"><span><b>Demande prioritaire</b><br><span class="small">En tête de liste chez le DJ</span></span><span class="row" style="gap: 8px"><b>${euros(info.price_priority_cents)}</b><input type="radio" name="prio" value="1"></span></label>
+      ${formules > 1 ? `<fieldset style="border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px"><legend class="lbl">Votre demande</legend>
+        ${offerFree ? opt('free', 'Demande gratuite', 'Une par téléphone. Le DJ la place s’il le peut', 'Gratuit', true) : ''}
+        ${paid ? opt('0', 'Demande simple', 'Le DJ la place quand il peut', euros(info.price_simple_cents), !offerFree) + opt('1', 'Demande prioritaire', 'En tête de liste chez le DJ', euros(info.price_priority_cents), false) : ''}
       </fieldset>` : ''}
-      <button class="btn" id="send">${paid ? 'Continuer vers le paiement' : 'Envoyer au DJ'}</button>
-      ${paid ? `<p class="small" style="margin: 0">Votre carte est seulement <b>réservée</b> : vous n’êtes débité que si le DJ accepte votre titre. S’il le refuse, ou si la soirée se termine avant, la réservation est annulée et vous ne payez rien. Paiement sécurisé par Stripe. Vendeur : BELANIM.FR.</p>` : ''}
+      ${free && freeUsed && paid ? '<p class="small" style="margin: 0">Vous avez déjà utilisé votre demande gratuite pour cette soirée.</p>' : ''}
+      ${formules ? `<label class="small row" style="gap: 8px; align-items: flex-start; cursor: pointer"><input type="checkbox" id="cgv" required style="margin-top: 3px"> <span>J’accepte les conditions des demandes ci-dessous, et notamment que le DJ peut refuser ma demande.</span></label>
+      <button class="btn" id="send">${offerFree ? 'Envoyer au DJ' : 'Continuer vers le paiement'}</button>
+      ${conds}` : `<div class="card notice"><span>${free ? 'Vous avez déjà utilisé votre demande gratuite pour cette soirée. Merci !' : 'Les demandes ne sont pas ouvertes pour cette soirée.'}</span></div>`}
     </form>
     <section id="pay" class="card" style="display: none; flex-direction: column; gap: 14px"></section>
     <p class="small" style="text-align: center">Les demandes ne sont actives que pendant la soirée.</p>
@@ -623,6 +652,9 @@ async function viewGuest(code) {
     } else trackSearch(pickBox, (t) => { chosen = t; drawPick(); });
   };
   drawPick();
+  const choice = () => formules > 1 ? form.querySelector('input[name="prio"]:checked')?.value : (offerFree ? 'free' : '0');
+  const sendBtn = document.getElementById('send');
+  form.querySelectorAll('input[name="prio"]').forEach(r => r.onchange = () => { sendBtn.textContent = choice() === 'free' ? 'Envoyer au DJ' : 'Continuer vers le paiement'; });
   const reset = () => { chosen = null; drawPick(); document.getElementById('ti').value = ''; document.getElementById('ar').value = ''; pay.style.display = 'none'; pay.innerHTML = ''; form.style.display = 'flex'; };
   document.getElementById('tgl').onclick = (e) => {
     const on = manual.style.display === 'none';
@@ -637,18 +669,20 @@ async function viewGuest(code) {
     if (!t || !t.title) return toast(isManual ? 'Indiquez le titre' : 'Choisissez un titre dans la liste', true);
     const b = document.getElementById('send'); b.disabled = true;
     const guest_name = document.getElementById('pr').value;
-    if (!paid) {
+    if (choice() === 'free') {
       const { error } = await sb.rpc('submit_song_request', {
         p_guest_code: code, p_title: t.title, p_artist: t.artist || '', p_guest_name: guest_name,
         p_track_id: t.id || null, p_track_url: t.url || null, p_cover_url: t.cover || null, p_source: t.source || null,
+        p_device_id: deviceId(),
       });
       b.disabled = false;
-      if (error) return toast(error.message, true);
-      toast('Demande envoyée, merci !'); return reset();
+      if (error) { if (/déjà utilisé/.test(error.message)) { try { localStorage.setItem('myevent.free.' + code, '1'); } catch (e) { /* stockage indisponible */ } } return toast(error.message, true); }
+      try { localStorage.setItem('myevent.free.' + code, '1'); } catch (e) { /* stockage indisponible */ }
+      toast('Demande envoyée, merci !'); return viewGuest(code);
     }
     // Demande payante : réservation de la carte
     try {
-      const priority = form.querySelector('input[name="prio"]:checked')?.value === '1';
+      const priority = choice() === '1';
       const [stripe, created] = await Promise.all([loadStripe(), payCall('creer', {
         guest_code: code, title: t.title, artist: t.artist || '', guest_name, priority,
         track_id: t.id || null, track_url: t.url || null, cover_url: t.cover || null, source: t.source || null,
@@ -808,10 +842,11 @@ async function viewDJEvent(id) {
       <div style="display: flex; flex-direction: column; gap: 12px"><div><label class="lbl" for="gf">Ouverture</label><input id="gf" class="fld" type="datetime-local" value="${local(ev.guests_open_from)}"></div><div><label class="lbl" for="gt">Fermeture</label><input id="gt" class="fld" type="datetime-local" value="${local(ev.guests_open_to)}"></div></div>
       <div><label class="lbl" for="gp">Règle</label><select id="gp" class="fld">${[['refus', 'Refus'], ['accord', 'Accord'], ['conditions', 'Accord sous conditions']].map(([v, l]) => `<option value="${v}"${ev.request_policy === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
       <div><label class="lbl" for="gc">Conditions</label><input id="gc" class="fld" value="${esc(ev.request_conditions)}"></div>
+      <label class="card switch" style="padding: 12px"><span><b>Demandes gratuites</b><br><span class="small">Une par téléphone. Vous pouvez toujours les refuser</span></span><input type="checkbox" id="gfree"${(ev.free_requests_enabled ?? ev.payments_enabled === false) ? ' checked' : ''}></label>
       <label class="card switch" style="padding: 12px"><span><b>Demandes payantes</b><br><span class="small">La carte de l’invité est réservée, débitée seulement si vous acceptez le titre</span></span><input type="checkbox" id="gpay"${ev.payments_enabled !== false ? ' checked' : ''}></label>
       <div class="grid2" id="gprices"${ev.payments_enabled === false ? ' style="display: none"' : ''}>
         <div><label class="lbl" for="gps">Demande simple (€)</label><input id="gps" class="fld" type="number" min="0.5" step="0.5" inputmode="decimal" value="${((ev.price_simple_cents ?? 100) / 100)}"></div>
-        <div><label class="lbl" for="gpp">Prioritaire (€)</label><input id="gpp" class="fld" type="number" min="0.5" step="0.5" inputmode="decimal" value="${((ev.price_priority_cents ?? 1000) / 100)}"></div>
+        <div><label class="lbl" for="gpp">Prioritaire (€)</label><input id="gpp" class="fld" type="number" min="0.5" step="0.5" inputmode="decimal" value="${((ev.price_priority_cents ?? 500) / 100)}"></div>
       </div>
       <button class="btn ghost">Enregistrer</button>
     </form>
@@ -839,7 +874,8 @@ async function viewDJEvent(id) {
     const payOn = document.getElementById('gpay').checked, ps = cents('gps'), pp = cents('gpp');
     if (payOn && (!(ps >= 50) || !(pp >= 50))) return toast('Prix minimum : 0,50 €', true);
     upd({ guests_open_from: f ? new Date(f).toISOString() : null, guests_open_to: t ? new Date(t).toISOString() : null, request_policy: document.getElementById('gp').value, request_conditions: document.getElementById('gc').value.trim() || null,
-      ...('payments_enabled' in ev ? { payments_enabled: payOn, ...(payOn ? { price_simple_cents: ps, price_priority_cents: pp } : {}) } : {}) }, 'Réglages invités enregistrés');
+      ...('payments_enabled' in ev ? { payments_enabled: payOn, ...(payOn ? { price_simple_cents: ps, price_priority_cents: pp } : {}) } : {}),
+      ...('free_requests_enabled' in ev ? { free_requests_enabled: document.getElementById('gfree').checked } : {}) }, 'Réglages invités enregistrés');
   };
 }
 
